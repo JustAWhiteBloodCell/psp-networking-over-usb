@@ -89,7 +89,7 @@ These decisions make the system smaller. Each one has a decision record in
 | ID | Name            | Location      | Document                          |
 |----|-----------------|---------------|-----------------------------------|
 | A  | usbnet_shim.prx | PSP, kernel   | [DOC-20](20-psp-wlan-shim.md)     |
-| B  | usbnet.prx      | PSP, kernel   | [DOC-30](30-psp-usbnet.md)        |
+| B  | usbnet.prx (B-u), usbnet_link.prx (B-k) | PSP, user and kernel (DEC-19) | [DOC-30](30-psp-usbnet.md) |
 | C  | psp-nou-host    | Host, user    | [DOC-40](40-host-bridge.md)       |
 | P  | Wire protocol   | A shared spec | [DOC-10](10-wire-protocol.md)     |
 | X  | Translation     | In C          | [DOC-50](50-translation-rules.md) |

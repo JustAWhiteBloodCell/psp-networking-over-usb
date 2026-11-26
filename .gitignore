@@ -2,3 +2,8 @@ build/
 __pycache__/
 *.pyc
 .pytest_cache/
+psp/**/*.o
+psp/**/*.elf
+psp/**/*.prx
+psp/usbnet/usbnet_link.S
+psp/**/PARAM.SFO

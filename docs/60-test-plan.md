@@ -6,12 +6,29 @@
 |-------|--------------------|-------------|---------------------------------------|-------------------------------------------------|
 | L1    | Host unit tests    | No          | C++ test binary (`host/tests`)        | Translation, fd allocation, parked operations.  |
 | L2    | Wire tests         | No          | Python wire client + `pnou-peer`      | Component C through the TCP link.               |
+| L2s   | Host simulation    | No          | `tests/sim` + `tests/wire/test_sim.py`| B-k, B-u and the L3 test modules, compiled for the host, with C. |
 | L3    | PSP tests          | Yes         | `pnou-harness run` (DOC-65)           | A and B on a real PSP. One module per capability.|
 | L4    | Conformance        | Yes         | pspautotests `tests/net/inet` through `pnou-harness` | Firmware behavior compared with psp-nou. |
 | L5    | Game tests         | Yes         | Operator with a check list            | Real games and homebrew.                        |
 
 Make L1 and L2 pass before you start the PSP modules. Thus, most host faults are
 found without a PSP.
+
+### 1.1 L2s: host simulation
+
+The PSP code of B-k and B-u, and the L3 test modules, compile also for the host
+(`tests/sim`). The headers in `tests/sim/include` take the place of PSPSDK. The
+kernel calls (semaphores, threads, IO) use POSIX. The link backend is a TCP stream
+to C with credit flow control, as in PSPLINK mode.
+
+| ID      | Requirement                                                                                          |
+|---------|------------------------------------------------------------------------------------------------------|
+| TEST-18 | Each L3 test module must also build and pass as a simulation (`<cap>_sim`), unless it needs PSP hardware. |
+| TEST-19 | The simulation must pass with AddressSanitizer and UBSan (halt on error).                            |
+
+The simulation does not test USB, PSPLINK, kernel memory checks, module loading
+or Component A. Its golden files (`tests/sim/golden/`) are a regression record only.
+They are not expected files (TEST-06).
 
 ## 2. Capabilities
 

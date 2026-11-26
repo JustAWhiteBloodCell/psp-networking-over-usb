@@ -22,6 +22,10 @@
 | DEC-16 | The PSP loads modules from `host0:/` directly.                | No file transfer step in the loop.                                                      | Copy each build to the memory stick.                                                  |
 | DEC-17 | Expected results come from the real firmware on real WLAN.    | The real PSP is the only correct oracle. The same test modules run on all targets.      | Expected results written by hand from documents or from PPSSPP.                       |
 | DEC-18 | Use the pspautotests output method in test modules.           | `gentest.py` and PPSSPPHeadless can run the modules with no change.                     | A new output method.                                                                  |
+| DEC-19 | Split B into a user module (B-u, the libraries) and a kernel module (B-k, the link). | The firmware network modules are user modules: apctl handlers must run on a user thread. Only one call (pnouLinkRpc) crosses into the kernel, so the pointer checks are in one place. Big buffers stay out of kernel memory. | One kernel module. It cannot call user handlers from a user thread without code in user memory. |
+| DEC-20 | The second and later redirected loads get an empty module (usbnet_stub.prx). | The utility module can load, start, stop and unload four modules. A needs no start, stop or unload hooks. | Return the B-u UID for each load, and count starts and stops with three more hooks. |
+| DEC-21 | B-u links no C library. `mini.c` has the few functions it needs. | newlib and the PSPSDK glue made B-u 169 KiB. Without them it is 23 KiB. Games need their user memory. | newlib. |
+| DEC-22 | Compile the PSP code also for the host (L2s, tests/sim).      | Most faults in B-k and B-u are found with no PSP, and with sanitizers.                  | Test the PSP code only on the PSP.                                                    |
 
 ## 2. Risks
 
@@ -38,6 +42,9 @@
 | RISK-10 | PSPLINK async channels carry 504 payload bytes in each USB packet, through a 4 KiB buffer. | PSPLINK mode is slow. Speed results are not correct in this mode. | Use PSPLINK mode for function tests only. Use NATIVE mode for CAP-20. |
 | RISK-11 | A kernel fault in A or B stops the PSP. PSPLINK can also stop.                             | The loop needs a power cycle.              | DEV-11, DEV-12. Test new code first on `ppsspp` where possible.          |
 | RISK-12 | The `psp-wlan` target needs an access point and a network profile on the PSP. The PSP-1000 WLAN is 802.11b only, with WEP or WPA/WPA2-PSK (no WPA3). Many new routers turn off 802.11b. | No expected files without WLAN. | Use one old access point (or a host hotspot with 802.11b and WPA2-PSK) for the tests only. Record its settings. Host hotspot: `tools/psp-wlan-ap/psp-ap.sh` (hostapd, hw_mode=b, ch 6, WPA+WPA2 mixed with TKIP, PMF off; the PSP lists WPA2-only networks as Unsupported; NetworkManager hotspots cannot force 802.11b). |
+| RISK-13 | The firmware pspnet.prx exports about 104 sceNet functions (BPF, interface config). The PPSSPP table and B-u have 8. | A game that imports one of the others gets an unresolved import (0x8002013A). | `tools/check_nids.py` lists them. Add stubs when a game needs one. |
+| RISK-14 | A restores the first 4 words of each hooked function at module stop (DEV-20). If another plugin hooked the same function after A, its hook is lost. | That plugin stops working until the next boot. | Unload A only in the dev loop. |
+| RISK-15 | The B-k and B-u code has run only in the host simulation (L2s). | Faults in USB, PSPLINK, kernel calls and module loading are not found yet. | L3 on the PSP (DOC-65). |
 | RISK-09 | USB latency (about 0.25 ms to 1 ms for each round trip) is higher than real WLAN calls.    | Games that do many small calls are slow.   | Measure (TEST-47). Batch calls later if necessary.                        |
 
 ## 3. Open questions
@@ -59,4 +66,7 @@
 | Q-14 | Does ARK-4 `plugins.txt` permit a plugin for one homebrew EBOOT only (PNOUTEST)? | - | DEV-43 |
 | Q-15 | Can PSPLINK start in the game mode that the network utility modules need? Do `sceUtilityLoadNetModule` calls work under PSPLINK? | - | DOC-65 4.2 |
 | Q-16 | On a PSP Go, do PSPLINK, usbhostfs and the CFW plugin load work from `ef0:` with the Go USB cable? | - | DOC-65, DOC-20 5 |
+| Q-17 | What do sceNetResolverPollAsync and sceNetResolverWaitAsync return on a real PSP? PPSSPP does not implement them. B-u returns 1 while running from PollAsync. | - | DOC-30 5.2 |
+| Q-18 | On a real PSP, does a second sceNetApctlConnect during a connect return 0x80410A04? Does Disconnect send DISCONNECT_REQUEST with the old state twice (PPSSPP)? | - | CAP-05 |
+| Q-19 | Does sceKernelLoadModule (kernel) from A's hook load usbnet.prx (a user module) into the user partition, as the utility module does for the firmware files? | - | DOC-20 3 |
 | Q-11 | What throughput can the PSP USB bus driver give? usbhostfs gives about 5 to 8 MiB/s (to be measured).          | -     | TEST-47    |

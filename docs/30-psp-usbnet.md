@@ -1,10 +1,21 @@
-# DOC-30: Component B, network module (usbnet.prx)
+# DOC-30: Component B, network modules (usbnet.prx and usbnet_link.prx)
 
 ## 1. Function
 
 Component B replaces the firmware network stack. It exports the sceNet,
 sceNetInet, sceNetApctl and sceNetResolver libraries with the firmware NIDs.
 It sends each socket call to the host through USB. It waits for the reply.
+
+Component B is two modules (DEC-19):
+
+| Module | File              | Mode   | Parts  | Function                                                          |
+|--------|-------------------|--------|--------|-------------------------------------------------------------------|
+| B-k    | usbnet_link.prx   | Kernel | B1, B2 | The link and the RPC slots. System call exports for B-u.         |
+| B-u    | usbnet.prx        | User   | B3, B4 | The firmware libraries. It takes the place of the pspnet*.prx files.|
+
+The firmware network modules are user modules. Games call their apctl handlers
+on a user thread. Thus, B3 and B4 are in a user module, and only the link is in
+the kernel. B-u calls B-k with `pnouLinkRpc` (psp/include/usbnet_link.h).
 
 Component B has four parts:
 
@@ -19,13 +30,13 @@ Component B has four parts:
 
 | ID      | Requirement                                                                                          |
 |---------|------------------------------------------------------------------------------------------------------|
-| UNET-01 | B must be a kernel module. Its libraries must have the user-export attribute (0x4001).              |
+| UNET-01 | B-k must be a kernel module. Its library `usbnet_link` must have the attribute 0x4001 (system calls). B-u must be a user module. Its libraries must have the attribute 0x0001. |
 | UNET-02 | B must export the NIDs in the PPSSPP HLE tables for sceNet, sceNetInet, sceNetApctl, sceNetResolver. |
-| UNET-03 | A NID that B does not implement must return SCE_KERNEL_ERROR_UNSUP (0x80020001) and log the NID.    |
+| UNET-03 | A NID that B does not implement must return SCE_KERNEL_ERROR_UNSUP (0x80020325) and log the NID. `tools/gen_exports.py` makes these stubs. |
 | UNET-04 | B must not translate any value between the PSP and the host (DEC-04).                               |
 | UNET-05 | B must check each user pointer before it reads or writes it (section 7).                            |
-| UNET-06 | B must not use more than 192 KiB of kernel memory.                                                  |
-| UNET-07 | B must export `usbnet_get_state` and `usbnet_apctl_connect` in a kernel library for Component A.     |
+| UNET-06 | B-k must not use more than 48 KiB of kernel memory. B-u must not use more than 64 KiB of user memory. B-u must not link the C library (DEC-21). |
+| UNET-07 | B-k must export its calls also in the kernel library `usbnet_link_driver` for Component A. A calls B-u's sceNetApctlConnect and sceNetApctlGetState directly. |
 
 ## 3. Part B1: USB driver
 
@@ -96,7 +107,7 @@ handler (`sceKernelRegisterThreadEventHandler`) for thread exit and delete. See 
 
 | Function(s)                                     | Implementation                                                |
 |-------------------------------------------------|---------------------------------------------------------------|
-| sceNetInetInit                                  | Local. Return 0. If already initialized, return ERROR_NET_CORE_INTERFACE_BUSY 0x80410102 (Q-05). |
+| sceNetInetInit                                  | Local. Return 0. If already initialized, return SCE_NET_INET_ERROR_ALREADY_INITIALIZED 0x80410201 (PPSSPP). |
 | sceNetInetTerm                                  | Send INET_TERM. Clear local state.                            |
 | sceNetInetSocket, Bind, Listen, Accept, Connect | RPC (one message each).                                       |
 | sceNetInetSend, Sendto                          | RPC SENDTO. Split as in UNET-31.                              |
@@ -234,8 +245,13 @@ steps give games time to read each state. Some games poll the state.
 
 ## 7. User memory safety
 
-Warning: B runs in kernel mode. A bad user pointer can write kernel memory.
-Check each pointer before you use it.
+Warning: B-k runs in kernel mode. A bad user pointer can write kernel memory.
+Check each pointer before you use it. B-u runs in user mode: a bad pointer there
+can only stop the game, but B-u also checks pointers to give EFAULT.
+
+The check (B-k `user_ok`, B-u `usbnet_uptr`): the range must be in user RAM,
+from 0x08800000 to 0x0A000000 on a PSP-1000 and to 0x0C000000 on later models.
+A pointer outside RAM would cause a kernel exception, not only a K1 failure.
 
 | ID      | Requirement                                                                                       |
 |---------|---------------------------------------------------------------------------------------------------|
@@ -246,14 +262,14 @@ Check each pointer before you use it.
 
 ## 8. Memory budget
 
-| Item                         | Size          |
-|------------------------------|---------------|
-| Code and data                | 48 KiB max    |
-| Receive DMA buffer           | 64 KiB + 16   |
-| Send DMA buffer              | 64 KiB + 16   |
-| Slots (32) and errno (64)    | 4 KiB         |
-| Threads (receive, apctl, resolver worker) | 12 KiB stacks |
-| Total                        | 192 KiB max (UNET-06) |
+Measured with `psp-size` on 2026-11-26 (PSPLINK backend only):
 
-If the kernel partition has no space, B can put the DMA buffers in the user
-partition. Then B must also reduce max_payload in HELLO. See RISK-03.
+| Module          | Mode   | text + data | bss     | Note                                       |
+|-----------------|--------|-------------|---------|--------------------------------------------|
+| usbnet_link.prx | Kernel | 9 KiB       | 21 KiB  | Receive and send buffers for 4 KiB payloads |
+| usbnet.prx      | User   | 16 KiB      | 11 KiB  | No C library (mini.c)                      |
+| Threads         | both   |             |         | B-k: 2 x 4 KiB. B-u: apctl (game value), resolver async 4 KiB |
+
+The NATIVE backend adds 2 x (64 KiB + 16) DMA buffers in B-k (RISK-03).
+If the kernel partition has no space, use smaller buffers and a smaller
+max_payload in HELLO.

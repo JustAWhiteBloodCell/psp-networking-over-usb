@@ -74,6 +74,13 @@ void Bridge::handleHello(const Message &m) {
 	sessionId_ = ((uint64_t)rd() << 32) | rd();
 	maxPayload_ = std::min<uint32_t>(req.max_payload, config_.maxPayload);
 	link_->setMaxPayload(PNOU_MAX_PAYLOAD);
+	if (req.flags & PNOU_HELLO_F_CREDIT) {
+		// WIRE-80: the PSPLINK ring buffer drops data that it has no room for.
+		link_->setCreditWindow(PNOU_PSPLINK_WINDOW);
+		maxPayload_ = std::min<uint32_t>(maxPayload_, PNOU_PSPLINK_WINDOW - PNOU_HDR_SIZE);
+	} else {
+		link_->setCreditWindow(0);
+	}
 	session_ = true;
 
 	char gameId[17] = {};
@@ -98,8 +105,8 @@ void Bridge::handleHello(const Message &m) {
 	MessageBuilder b(PNOU_HELLO | PNOU_TYPE_REPLY, m.hdr.seq);
 	b.add(rep);
 	send(b.finish());
-	LOGI("bridge: session %016llx open. PSP IP %s, max payload %u", (unsigned long long)sessionId_,
-		ip_to_string(rep.ip).c_str(), maxPayload_);
+	LOGI("bridge: session %016llx open. PSP IP %s, max payload %u%s", (unsigned long long)sessionId_,
+		ip_to_string(rep.ip).c_str(), maxPayload_, (req.flags & PNOU_HELLO_F_CREDIT) ? ", credit flow control" : "");
 }
 
 // ---- Dispatch --------------------------------------------------------------
@@ -127,6 +134,13 @@ void Bridge::handle(const Message &m) {
 	case PNOU_BYE:
 		closeSession("BYE from PSP");
 		return;
+	case PNOU_CREDIT: {
+		uint32_t bytes;
+		if (m.read(0, &bytes)) {
+			link_->addCredit(bytes);
+		}
+		return;
+	}
 	case PNOU_CANCEL: {
 		uint32_t seq;
 		if (m.read(0, &seq)) {

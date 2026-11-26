@@ -61,6 +61,7 @@ Each message starts with a header of 16 bytes.
 | 0x04 | EVENT     | Host to PSP | No    | section 5.3                                   |
 | 0x05 | CANCEL    | PSP to host | No    | u32 seq of the request to cancel              |
 | 0x06 | LOG       | PSP to host | No    | u32 level, u32 source, text (not NUL-terminated) |
+| 0x07 | CREDIT    | PSP to host | No    | u32 bytes: the PSP has read this many bytes more |
 
 ### 4.2 Socket messages (RPC)
 
@@ -115,7 +116,7 @@ Request (PSP to host), 48 bytes:
 | 2      | 2    | max_version   | Highest version that B accepts.                  |
 | 4      | 4    | max_payload   | Largest payload that B can receive.              |
 | 8      | 6    | mac           | PSP WLAN MAC address (from sceWlanGetEtherAddr). |
-| 14     | 2    | pad           | 0.                                               |
+| 14     | 2    | flags         | Bit 0: credit flow control (WIRE-80).            |
 | 16     | 4    | fw_version    | sceKernelDevkitVersion().                        |
 | 20     | 4    | psp_model     | sceKernelGetModel().                             |
 | 24     | 8    | boot_id       | Random value made at module start.               |
@@ -244,7 +245,20 @@ The PSPLINK link mode and the TCP test link carry the messages in a byte stream
 | WIRE-72 | Component C must write each LOG message to its log with the PSP time of arrival.                     |
 | WIRE-73 | Component B must not send LOG messages above the level set by `log_level=` in `psp-nou.ini`.         |
 
-## 8. Example sequence
+## 8. Credit flow control
+
+The PSPLINK async channel puts host data in a ring buffer of 4096 bytes on the
+PSP. It drops the bytes that do not fit, with no error. Thus, in PSPLINK mode
+the host must not send more than the PSP can hold.
+
+| ID      | Requirement                                                                                          |
+|---------|------------------------------------------------------------------------------------------------------|
+| WIRE-80 | If HELLO has flag bit 0, the host must not have more than 3072 bytes (PNOU_PSPLINK_WINDOW) sent and not given back by CREDIT. The window starts full at the HELLO reply. |
+| WIRE-81 | The host must keep the order of its messages. A message that does not fit waits, and the next messages wait behind it. |
+| WIRE-82 | With credit, max_payload must be 3072 - 16 or less. B-k sends 2048 (PNOU_PSPLINK_PAYLOAD).           |
+| WIRE-83 | B-k must send CREDIT when it has read 512 bytes or more, and when no data arrives for 100 ms.        |
+
+## 9. Example sequence
 
 ```
 PSP (B)                                   Host (C)

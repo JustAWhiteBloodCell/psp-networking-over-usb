@@ -17,7 +17,7 @@ Component A is a kernel-mode CFW plugin. The user adds it to `game.txt`.
 | SHIM-04 | A must make `sceWlanDevIsPowerOn` return 1.                                                         |
 | SHIM-05 | A must not change `sceWlanGetEtherAddr`. The real MAC is read from idstorage, not from the radio.   |
 | SHIM-06 | A must send each load of a file in table 3.1 to the agreeing file of Component B.                    |
-| SHIM-07 | A must load Component B only once. A second load request must return the UID of the loaded module. |
+| SHIM-07 | A must load B-u only once. A later redirected load must get `usbnet_stub.prx` (DEC-20).            |
 | SHIM-08 | A must replace the netconf utility dialog (section 4).                                              |
 | SHIM-09 | A must not use more than 8 KiB of kernel memory.                                                    |
 | SHIM-10 | A must not change any function when the ini file (section 5) has `enable=0`.                         |
@@ -37,8 +37,12 @@ Component A is a kernel-mode CFW plugin. The user adds it to `game.txt`.
 | `flash0:/kd/pspnet_adhoc*.prx`| sceNetAdhoc, sceNetAdhocMatching, sceNetAdhocctl            | Not redirected (Q-07)    |
 | `flash0:/kd/libhttp.prx`, `libssl.prx`, `libparse_uri.prx`, `libparse_http.prx` | sceHttp, sceSsl, sceParseUri, sceParseHttp | Not redirected (DEC-06) |
 
-Component B is one file. It exports all four libraries. The first redirected
-load loads B. The next redirected loads get the same UID (SHIM-07).
+Component B-u (usbnet.prx) exports all four libraries. The first redirected
+load loads B-u. Each later redirected load gets `usbnet_stub.prx`, an empty user
+module (DEC-20). Thus, the utility module loads, starts, stops and unloads four
+modules, as it does with the firmware. A needs no hooks for start and stop.
+Before B-u, A loads and starts B-k (`usbnet_link.prx`), because B-u imports it.
+Both files are in the folder of `usbnet_path`.
 
 ### 3.2 Hook point
 
@@ -67,7 +71,7 @@ The utility module calls start and stop for each file. B gets each call.
 
 | ID      | Requirement                                                                                     |
 |---------|-------------------------------------------------------------------------------------------------|
-| SHIM-20 | A must count the starts. A must stop B only when the count becomes 0.                           |
+| SHIM-20 | The utility module must be able to start, stop and unload each redirected module (DEC-20).      |
 | SHIM-21 | A must make `sceUtilityUnloadNetModule` succeed for each module that the game loaded.            |
 
 ## 4. Netconf dialog replacement
@@ -92,10 +96,10 @@ A replaces these functions in `sceUtility`:
 | SHIM-31 | The dialog replacement must not draw on the screen.                                                  |
 | SHIM-32 | The status sequence must not skip a value. Some games read each status once.                         |
 
-Note: `sceUtilityNetconfGetStatus` runs before B is loaded in some games. A must
-then use the apctl state from B through a kernel export of B (`usbnet_get_state`).
-If B is not loaded, A loads B (this is permitted by SHIM-11, because netconf
-means that the game uses the network).
+Note: A finds B-u's sceNetApctlConnect and sceNetApctlGetState with
+`sctrlHENFindFunction("usbnet", "sceNetApctl", nid)` and calls them. B-u accepts
+user pointers only (UNET-60). Thus, A gives GetState a word in the user partition.
+If B-u is not loaded, the dialog ends with SCE_NET_APCTL_ERROR_TIMEOUT.
 
 ## 5. Configuration
 

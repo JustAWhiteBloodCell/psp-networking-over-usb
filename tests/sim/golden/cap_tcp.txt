@@ -1,0 +1,14 @@
+[MODULE] cap_tcp
+[TEST] echo TEST-22
+echo = hello psp
+[TEST] source_100k WIRE-51 UNET-32
+got 100000 bytes, sum 0x1ad02350
+[TEST] sink_60k UNET-31 HOST-46
+send = 60000
+sink counted 60000
+[TEST] refused XLAT-50
+connect = -1 errno 111
+[TEST] rcvtimeo TEST-23 XLAT-44
+rcvtimeo reads 25
+recv = -1 errno 11, time in 230..400 ms = 1
+[DONE] 5 checks, 0 failed

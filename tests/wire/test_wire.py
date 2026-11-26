@@ -164,6 +164,49 @@ class Session(WireTest):
         self.assertEqual(m.payload, b"abcdefgh")
 
 
+class CreditFlow(unittest.TestCase):
+    """WIRE-80: in PSPLINK mode the host must not send more than the window before it gets CREDIT."""
+
+    def test_window_holds_replies_until_credit(self):
+        b = Bridge()
+        try:
+            c = b.client()
+            s = c.hello(max_payload=2048, flags=W.HELLO_F_CREDIT)
+            self.assertEqual(s["max_payload"], 2048)
+            used = 16 + 112  # the HELLO reply
+            fd = c.socket(W.SOCK_STREAM).ret
+            used += 16 + 8
+            self.assertEqual(c.connect(fd, LOCAL, Peer.base + 1).ret, 0)
+            used += 16 + 8
+            c.sendto(fd, struct.pack("<I", 20000))
+            used += 16 + 12
+            c.credit(used)  # Give back all that was used: the window is full again.
+            time.sleep(0.2)  # tcp-source has sent its data
+            seqs = [c.recvfrom_send(fd, 2000) for _ in range(3)]
+            first = c.wait(seqs[0], timeout=2)
+            self.assertEqual(first.ret, 2000)
+            # 2 x (16 + 8 + 2000) = 4048 > 3072: the second reply must wait for credit.
+            self.assertIsNone(c.wait(seqs[1], timeout=0.5))
+            c.credit(16 + 8 + 2000)
+            self.assertEqual(c.wait(seqs[1], timeout=2).ret, 2000)
+            self.assertIsNone(c.wait(seqs[2], timeout=0.5))
+            c.credit(16 + 8 + 2000)
+            self.assertEqual(c.wait(seqs[2], timeout=2).ret, 2000)
+            c.close()
+        finally:
+            b.stop()
+
+    def test_max_payload_capped_by_window(self):
+        b = Bridge()
+        try:
+            c = b.client()
+            s = c.hello(max_payload=65536, flags=W.HELLO_F_CREDIT)
+            self.assertEqual(s["max_payload"], W.PSPLINK_WINDOW - 16)
+            c.close()
+        finally:
+            b.stop()
+
+
 class NoSession(unittest.TestCase):
     def test_rpc_before_hello_is_enetdown(self):  # UNET-25, WIRE-30
         b = Bridge()

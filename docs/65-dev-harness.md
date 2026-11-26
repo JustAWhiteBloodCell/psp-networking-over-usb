@@ -91,19 +91,20 @@ Table 4.1: ini values for PSPLINK mode.
 The PSP reads the modules from `host0:/` directly. Thus, no file transfer is
 necessary. Do the procedure that follows (the harness does it with `pnou-harness run`):
 
-1. Build the changed components. The output goes to `build/` (this is `host0:/`).
-2. Stop and unload the test module: `modstun pnou_test_*`.
-3. Stop and unload Component B: `modstun usbnet`.
-4. Stop and unload Component A: `modstun usbnet_shim`.
-5. Restart Component C. Restart `pnou-peer` if it changed.
-6. Load and start Component A: `ldstart host0:/psp/usbnet_shim.prx config=host0:/psp-nou.ini`.
+1. Build the changed components. `make -C psp stage` copies them to `build/` (this is `host0:/`).
+2. Stop and unload the test module: `modstun @pnou_test_<name>`.
+3. Stop and unload B-u, then A, then B-k: `modstun @usbnet`, `modstun @usbnet_shim`, `modstun @usbnet_link`.
+4. Restart Component C. Restart `pnou-peer` if it changed.
+5. Load and start B-k: `ldstart host0:/psp/usbnet_link.prx link=psplink`.
+6. Without `--shim`: load and start B-u: `ldstart host0:/psp/usbnet.prx`.
+   With `--shim`: load and start A: `ldstart host0:/psp/usbnet_shim.prx config=host0:/psp-nou.ini`.
 7. Load and start the test module: `ldstart host0:/tests/<capability>.prx`.
-8. The test module loads the network modules. Component A redirects them to B.
+8. With `--shim`, the test module loads the network modules, and A redirects them to B-u.
 9. Read the results (DOC-60 section 5). Compare them with the expected file.
 
 | ID      | Requirement                                                                                        |
 |---------|----------------------------------------------------------------------------------------------------|
-| DEV-10  | The harness must unload the modules in this order: test module, B, A. Load them in the reverse order.|
+| DEV-10  | The harness must unload the modules in this order: test module, B-u, A, B-k. Load them in the reverse order. |
 | DEV-11  | If a step does not complete in its time limit, the harness must do `reset`. Then it must do the loop again from step 6. |
 | DEV-12  | After 2 resets in sequence, the harness must stop. It must tell the operator to do a power cycle.  |
 | DEV-13  | The harness must keep the pspsh shell output of each run. It must keep each exception report.       |
@@ -145,6 +146,9 @@ Options for `run`:
 | `--timeout <s>`                          | 30        | Time limit for one test module.                          |
 | `--junit <file>`                         | none      | Write a JUnit XML report for CI.                         |
 | `--keep`                                 | off       | Do not unload the modules after the run (for gdb).       |
+| `--shim`                                 | off       | Load Component A. The test module loads the network with sceUtilityLoadNetModule (CAP-02 to CAP-04). |
+| `--no-build`                             | off       | Do not build before the run.                             |
+| `--dry-run`                              | off       | Print the commands. Do not run them.                     |
 
 | ID      | Requirement                                                                                     |
 |---------|-------------------------------------------------------------------------------------------------|

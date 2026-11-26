@@ -1,6 +1,7 @@
 // TCP stream links: tcp-listen (test link, TEST-01) and tcp client (PSPLINK usbhostfs_pc, DEV-08).
 #include "link.h"
 
+#include <algorithm>
 #include <arpa/inet.h>
 #include <cerrno>
 #include <chrono>
@@ -127,6 +128,13 @@ public:
 		if (!connected()) {
 			return false;
 		}
+		return sendWithCredit(bytes);
+	}
+
+	bool write(const std::vector<uint8_t> &bytes) override {
+		if (!connected()) {
+			return false;
+		}
 		size_t off = 0;
 		while (off < bytes.size()) {
 			ssize_t n = ::send(connFd_, bytes.data() + off, bytes.size() - off, MSG_NOSIGNAL);
@@ -153,6 +161,7 @@ public:
 	void disconnect() override {
 		const bool wasUp = connected();
 		closeConn();
+		setCreditWindow(0);
 		if (wasUp && onDown) {
 			onDown();
 		}
@@ -222,6 +231,47 @@ private:
 };
 
 }  // namespace
+
+void Link::setCreditWindow(uint32_t window) {
+	window_ = window;
+	available_ = window;
+	queue_.clear();
+}
+
+void Link::addCredit(uint32_t bytes) {
+	if (window_ == 0) {
+		return;
+	}
+	available_ = (uint32_t)std::min<uint64_t>((uint64_t)available_ + bytes, window_);
+	flushQueue();
+}
+
+bool Link::sendWithCredit(const std::vector<uint8_t> &bytes) {
+	if (window_ == 0) {
+		return write(bytes);
+	}
+	if (bytes.size() > window_) {
+		LOGE("link: message of %zu bytes is larger than the credit window %u. Dropped.", bytes.size(), window_);
+		return false;
+	}
+	queue_.push_back(bytes);
+	flushQueue();
+	return true;
+}
+
+void Link::flushQueue() {
+	while (!queue_.empty() && queue_.front().size() <= available_) {
+		available_ -= (uint32_t)queue_.front().size();
+		std::vector<uint8_t> m = std::move(queue_.front());
+		queue_.pop_front();
+		if (!write(m)) {
+			return;
+		}
+	}
+	if (!queue_.empty()) {
+		LOGT("link: %zu messages wait for credit (%u bytes available)", queue_.size(), available_);
+	}
+}
 
 std::unique_ptr<Link> make_link(const std::string &spec, std::string *error) {
 	auto parsePort = [&](const std::string &s, int *port) {

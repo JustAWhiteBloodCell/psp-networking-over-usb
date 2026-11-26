@@ -1,0 +1,397 @@
+#!/usr/bin/env python3
+"""pnou-harness: the development loop on a real PSP (component H, DOC-65).
+
+PSPLINK does the PSP side: usbhostfs_pc serves build/ as host0:/, and pspsh loads and unloads
+the modules. The harness only orders the steps, starts the host processes, and reads the results.
+
+Commands:
+  up                         start usbhostfs_pc (root build/, base port 10000) if it does not run
+  run CAP... [options]       DOC-65 section 4.2 for each capability, then report
+  watch CAP...               run again each time a source file changes
+  reset                      pspsh reset, then wait for PSPLINK
+  gen-expected CAP...        run on the psp-wlan target and write tests/expected/<cap>.expected
+
+CAP is a test module name (cap_tcp) or "all". Use --dry-run to print the pspsh commands only.
+"""
+import argparse
+import glob
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import xml.sax.saxutils
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+BUILD = os.path.join(ROOT, "build")
+EXPECTED = os.path.join(ROOT, "tests", "expected")
+PSP_DIR = os.path.join(ROOT, "psp")
+HOST_BIN = os.path.join(BUILD, "host", "psp-nou-host")
+PEER = os.path.join(ROOT, "tools", "peer", "pnou_peer.py")
+BASE_PORT = 10000      # DEV-34
+CHANNEL = 5            # DEV-05
+PEER_BASE = 7000
+STEP_TIMEOUT = 15      # seconds for one pspsh command
+SOURCE_DIRS = ["psp", "host/src", "proto", "tools/peer"]
+
+# DOC-65 4.2 and DEV-10: unload from the top, load from the bottom.
+MODULE_ORDER = ["usbnet", "usbnet_shim", "usbnet_link"]  # B-u imports B-k; A loads B-u
+
+
+class Fail(Exception):
+    pass
+
+
+def log(msg):
+    sys.stderr.write("[harness] %s\n" % msg)
+    sys.stderr.flush()
+
+
+def lan_ip():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.0.2.1", 53))  # Selects a route only. Nothing is sent.
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def port_open(port, host="127.0.0.1"):
+    try:
+        socket.create_connection((host, port), timeout=0.5).close()
+        return True
+    except OSError:
+        return False
+
+
+class Psp:
+    """pspsh commands through usbhostfs_pc (DEC-15)."""
+
+    def __init__(self, dry_run, run_dir):
+        self.dry_run = dry_run
+        self.shell_log = open(os.path.join(run_dir, "pspsh.log"), "a") if run_dir else None  # DEV-13
+
+    def sh(self, cmd, timeout=STEP_TIMEOUT, check=True):
+        if self.dry_run:
+            print("pspsh -e %r" % cmd)
+            return ""
+        try:
+            r = subprocess.run(["pspsh", "-p", str(BASE_PORT), "-e", cmd], capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise Fail("pspsh timed out: %s" % cmd)
+        out = r.stdout + r.stderr
+        if self.shell_log:
+            self.shell_log.write("$ %s\n%s\n" % (cmd, out))
+            self.shell_log.flush()
+        if "Exception" in out:
+            raise Fail("PSP exception during '%s' (see pspsh.log)" % cmd)  # DEV-13
+        if check and re.search(r"(?i)failed|error", out):
+            raise Fail("'%s' failed: %s" % (cmd, out.strip()[:300]))
+        return out
+
+    def unload(self, name):
+        self.sh("modstun @%s" % name, check=False)
+
+    def load(self, path, args=""):
+        out = self.sh(("ldstart %s %s" % (path, args)).strip())
+        if not self.dry_run and "UID" not in out:
+            raise Fail("ldstart %s: %s" % (path, out.strip()[:300]))
+
+    def reset(self):
+        log("reset (DEV-11)")
+        self.sh("reset", check=False, timeout=5)
+        if self.dry_run:
+            return
+        deadline = time.time() + 30
+        time.sleep(3)
+        while time.time() < deadline:
+            try:
+                if "UID" in self.sh("modlist", check=False, timeout=5):
+                    return
+            except Fail:
+                pass
+            time.sleep(1)
+        raise Fail("PSPLINK did not come back after reset")
+
+
+def ensure_usbhostfs(dry_run):
+    if dry_run:
+        print("usbhostfs_pc -b %d %s" % (BASE_PORT, BUILD))
+        return
+    if port_open(BASE_PORT):
+        return
+    os.makedirs(BUILD, exist_ok=True)
+    log("starting usbhostfs_pc (root %s)" % BUILD)
+    subprocess.Popen(["usbhostfs_pc", "-b", str(BASE_PORT), BUILD], stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    for _ in range(50):
+        if port_open(BASE_PORT):
+            return
+        time.sleep(0.1)
+    raise Fail("usbhostfs_pc did not start")
+
+
+def build_all(dry_run):
+    cmds = [["make", "-C", PSP_DIR, "stage"],
+            ["cmake", "-S", os.path.join(ROOT, "host"), "-B", os.path.join(BUILD, "host")],
+            ["cmake", "--build", os.path.join(BUILD, "host"), "-j"]]
+    for c in cmds:
+        if dry_run:
+            print(" ".join(c))
+            continue
+        r = subprocess.run(c, capture_output=True, text=True)
+        if r.returncode:
+            raise Fail("build failed: %s\n%s" % (" ".join(c), (r.stdout + r.stderr)[-2000:]))
+
+
+def all_caps():
+    return sorted(os.path.basename(p) for p in glob.glob(os.path.join(PSP_DIR, "tests", "cap_*")))
+
+
+def write_config(target, peer_ip, shim):
+    utility = 1 if target == "psp-wlan" or shim else 0
+    with open(os.path.join(BUILD, "pnou_test.cfg"), "w") as f:  # TEST-11
+        f.write("peer=%s\nbase=%d\nutility=%d\n" % (peer_ip, PEER_BASE, utility))
+    with open(os.path.join(BUILD, "psp-nou.ini"), "w") as f:  # DOC-65 table 4.1
+        f.write("link=psplink\nusbnet_path=host0:/psp/usbnet.prx\nlog=wire\n")
+
+
+SHIM_ARGS = "config=host0:/psp-nou.ini"  # SHIM-12
+
+
+def compare(cap, output):
+    """Returns a list of difference lines (empty: same as the expected file)."""
+    path = os.path.join(EXPECTED, cap + ".expected")
+    lines = [l for l in output.splitlines() if not l.startswith("[DONE]")]
+    fails = [l for l in lines if l.startswith("[FAIL]")]
+    if not os.path.exists(path):
+        return fails + ["(no expected file: run gen-expected on psp-wlan, TEST-06)"]
+    expected = [l for l in open(path).read().splitlines() if not l.startswith("[DONE]")]
+    permitted = []
+    ppath = os.path.join(EXPECTED, cap + ".permitted")  # TEST-08
+    if os.path.exists(ppath):
+        permitted = [re.compile(l.strip()) for l in open(ppath) if l.strip() and not l.startswith("#")]
+    keep = lambda l: not any(p.search(l) for p in permitted)
+    a, b = [l for l in expected if keep(l)], [l for l in lines if keep(l)]
+    diffs = fails[:]
+    import difflib
+    for d in difflib.unified_diff(a, b, "expected", "got", lineterm="", n=0):
+        if not d.startswith(("---", "+++", "@@")):
+            diffs.append(d)
+    return diffs
+
+
+class Host:
+    """psp-nou-host and pnou-peer for one run (DEV-31 logs)."""
+
+    def __init__(self, run_dir, peer_ip, target, dry_run):
+        self.procs = []
+        if dry_run:
+            print("%s --bind %s --base %d" % (PEER, peer_ip, PEER_BASE))
+            if target == "psp-nou":
+                print("%s --link tcp:127.0.0.1:%d --log debug" % (HOST_BIN, BASE_PORT + CHANNEL))
+            return
+        peer_log = open(os.path.join(run_dir, "peer.log"), "w")
+        p = subprocess.Popen([sys.executable, PEER, "--bind", peer_ip, "--base", str(PEER_BASE)],
+                             stdout=subprocess.PIPE, stderr=peer_log, text=True)
+        if p.stdout.readline().strip() != "ready":
+            raise Fail("pnou-peer did not start (see peer.log)")
+        self.procs.append(p)
+        if target == "psp-nou":
+            host_log = open(os.path.join(run_dir, "host.log"), "w")
+            self.procs.append(subprocess.Popen([HOST_BIN, "--link", "tcp:127.0.0.1:%d" % (BASE_PORT + CHANNEL), "--log", "debug"],
+                                               stdout=host_log, stderr=host_log))
+
+    def stop(self):
+        for p in self.procs:
+            p.terminate()
+            try:
+                p.wait(3)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+
+def run_cap(psp, cap, target, timeout, dry_run):
+    finish = os.path.join(BUILD, "__testfinish.txt")
+    out = os.path.join(BUILD, "__testoutput.txt")
+    for f in (finish, out):
+        if os.path.exists(f):
+            os.unlink(f)
+    psp.unload("pnou_test_" + cap[4:])
+    psp.load("host0:/tests/%s.prx" % cap)
+    if dry_run:
+        return ""
+    deadline = time.time() + timeout  # TEST-14
+    while not os.path.exists(finish):
+        if time.time() > deadline:
+            raise Fail("%s did not finish in %d s" % (cap, timeout))
+        time.sleep(0.2)
+    time.sleep(0.1)
+    text = open(out).read() if os.path.exists(out) else ""
+    psp.unload("pnou_test_" + cap[4:])  # TEST-13, DEV-10
+    return text
+
+
+def load_stack(psp, target, shim):
+    for m in MODULE_ORDER:
+        psp.unload(m)  # DEV-10: from the top
+    if target != "psp-nou":
+        return
+    psp.load("host0:/psp/usbnet_link.prx", "link=psplink")
+    if shim:
+        # Component A loads usbnet.prx when the test module loads the network (SHIM-06).
+        psp.load("host0:/psp/usbnet_shim.prx", SHIM_ARGS)
+    else:
+        psp.load("host0:/psp/usbnet.prx")  # Build order step 8: no A
+
+
+def cmd_run(args, gen_expected=False):
+    caps = all_caps() if args.caps == ["all"] else args.caps
+    target = "psp-wlan" if gen_expected else args.target
+    if target == "ppsspp":
+        if not shutil.which("PPSSPPHeadless"):
+            raise Fail("PPSSPPHeadless is not in PATH (DEV-32)")
+        return run_ppsspp(caps, args)
+    if not args.no_build:
+        build_all(args.dry_run)
+    run_dir = None
+    if not args.dry_run:
+        run_dir = os.path.join(BUILD, "runs", time.strftime("%Y%m%d-%H%M%S"))  # DEV-31
+        os.makedirs(run_dir)
+    ensure_usbhostfs(args.dry_run)
+    peer_ip = lan_ip()
+    if not args.dry_run:
+        write_config(target, peer_ip, args.shim)
+    psp = Psp(args.dry_run, run_dir)
+    host = Host(run_dir, peer_ip, target, args.dry_run)
+    results = {}
+    resets = 0
+    try:
+        load_stack(psp, target, args.shim)
+        if target == "psp-nou" and not args.dry_run:
+            time.sleep(1.5)  # HELLO (DEV-07)
+        for cap in caps:
+            t0 = time.time()
+            try:
+                text = run_cap(psp, cap, target, args.timeout, args.dry_run)
+            except Fail as e:
+                if resets >= 1:
+                    raise Fail("%s; second reset needed: do a power cycle and start PSPLINK (DEV-12)" % e)
+                resets += 1
+                log("%s: %s" % (cap, e))
+                psp.reset()
+                load_stack(psp, target, args.shim)
+                text = run_cap(psp, cap, target, args.timeout, args.dry_run)
+            if args.dry_run:
+                continue
+            resets = 0
+            if run_dir:
+                open(os.path.join(run_dir, cap + ".txt"), "w").write(text)
+            if gen_expected:
+                os.makedirs(EXPECTED, exist_ok=True)
+                open(os.path.join(EXPECTED, cap + ".expected"), "w").write(text)
+                log("wrote tests/expected/%s.expected. Examine it before you commit it (DOC-60 3)." % cap)
+                results[cap] = ([], time.time() - t0)
+            else:
+                results[cap] = (compare(cap, text), time.time() - t0)
+        if not args.keep:
+            for m in MODULE_ORDER:
+                psp.unload(m)
+    finally:
+        host.stop()
+    return report(results, args, run_dir)
+
+
+def run_ppsspp(caps, args):
+    results = {}
+    for cap in caps:
+        prx = os.path.join(PSP_DIR, "tests", cap, cap + ".prx")
+        t0 = time.time()
+        r = subprocess.run(["PPSSPPHeadless", "--timeout=%d" % args.timeout, prx], capture_output=True, text=True)
+        results[cap] = (compare(cap, r.stdout), time.time() - t0)
+    return report(results, args, None)
+
+
+def report(results, args, run_dir):
+    failed = 0
+    for cap, (diffs, secs) in results.items():
+        ok = not diffs
+        failed += 0 if ok else 1
+        print("[%s] %s (%.1f s)" % ("PASS" if ok else "FAIL", cap, secs))
+        for d in diffs[:40]:
+            print("    " + d)
+    if run_dir:
+        print("logs: %s" % run_dir)
+    if args.junit:
+        with open(args.junit, "w") as f:
+            f.write('<testsuite name="psp-nou" tests="%d" failures="%d">\n' % (len(results), failed))
+            for cap, (diffs, secs) in results.items():
+                f.write('  <testcase name="%s" time="%.1f">' % (cap, secs))
+                if diffs:
+                    f.write('<failure>%s</failure>' % xml.sax.saxutils.escape("\n".join(diffs)))
+                f.write("</testcase>\n")
+            f.write("</testsuite>\n")
+    return 1 if failed else 0  # DEV-30
+
+
+def cmd_watch(args):
+    def snapshot():
+        stamp = {}
+        for d in SOURCE_DIRS:
+            for dirpath, _, files in os.walk(os.path.join(ROOT, d)):
+                for f in files:
+                    if f.endswith((".c", ".h", ".cpp", ".py", ".exp", "Makefile", ".mak")):
+                        p = os.path.join(dirpath, f)
+                        stamp[p] = os.stat(p).st_mtime
+        return stamp
+    last = None
+    while True:
+        now = snapshot()
+        if now != last:
+            last = now
+            try:
+                cmd_run(args)
+            except Fail as e:
+                print("[FAIL] %s" % e)
+            last = snapshot()
+            log("waiting for changes")
+        time.sleep(1)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("up")
+    sub.add_parser("reset")
+    for name in ("run", "watch", "gen-expected"):
+        p = sub.add_parser(name)
+        p.add_argument("caps", nargs="+")
+        p.add_argument("--target", choices=["psp-nou", "psp-wlan", "ppsspp"], default="psp-nou")
+        p.add_argument("--timeout", type=int, default=30)
+        p.add_argument("--junit")
+        p.add_argument("--keep", action="store_true", help="do not unload the modules at the end (for gdb)")
+        p.add_argument("--no-build", action="store_true")
+        p.add_argument("--shim", action="store_true", help="load Component A; the network loads through sceUtilityLoadNetModule")
+        p.add_argument("--dry-run", action="store_true", help="print the commands; do not run them")
+    args = ap.parse_args()
+    try:
+        if args.cmd == "up":
+            ensure_usbhostfs(False)
+            return 0
+        if args.cmd == "reset":
+            Psp(False, None).reset()
+            return 0
+        if args.cmd == "watch":
+            return cmd_watch(args)
+        return cmd_run(args, gen_expected=(args.cmd == "gen-expected"))
+    except Fail as e:
+        print("[FAIL] %s" % e)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

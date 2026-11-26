@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(psp-nou-host CXX)
+project(psp-nou-host C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -36,3 +36,9 @@ enable_testing()
 add_executable(pnou_unit_tests tests/unit_tests.cpp)
 target_link_libraries(pnou_unit_tests PRIVATE pnou_core)
 add_test(NAME unit COMMAND pnou_unit_tests)
+
+# Host simulation of the PSP modules (tests/sim).
+option(PNOU_BUILD_SIM "Build the host simulation of the PSP modules" ON)
+if(PNOU_BUILD_SIM)
+  add_subdirectory(../tests/sim sim)
+endif()

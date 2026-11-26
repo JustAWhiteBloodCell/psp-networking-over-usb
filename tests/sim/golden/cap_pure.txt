@@ -1,0 +1,27 @@
+[MODULE] cap_pure
+[TEST] aton_forms UNET-30
+aton("1.2.3.4") = 1 1.2.3.4
+aton("1.2.3.4 ") = 1 1.2.3.4
+aton("1.2.3") = 1 1.2.0.3
+aton("16909060") = 1 1.2.3.4
+aton("0x7f.1") = 1 127.0.0.1
+aton("010.0.0.1") = 1 8.0.0.1
+aton("256.1.1.1") = 0 238.238.238.238
+aton("1.2.3.4.5") = 0 238.238.238.238
+aton("") = 0 238.238.238.238
+aton("abc") = 0 238.238.238.238
+[TEST] inet_addr UNET-30
+addr("10.0.0.1") = 0x0100000a
+addr("bad") = 0xffffffff
+[TEST] pton UNET-30
+pton("192.168.1.20") = 1
+bytes 192.168.1.20
+pton("01.2.3.4") = 0
+pton("1.2.3") = 0
+pton(AF_INET6) = -1 errno 106
+[TEST] ntop UNET-30
+ntop = dst 10.200.3.4
+ntop small = 0 errno 28
+[TEST] ether UNET-30
+ntostr = 00:1a:2b:c3:d4:ff
+[DONE] 1 checks, 0 failed

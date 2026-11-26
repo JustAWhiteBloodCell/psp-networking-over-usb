@@ -15,7 +15,9 @@ REPLY = 0x80
 FLAG_ERROR = 0x0001
 ERR_KEEP = -1
 
-HELLO, PING, BYE, EVENT, CANCEL, LOG = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06
+HELLO, PING, BYE, EVENT, CANCEL, LOG, CREDIT = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07
+HELLO_F_CREDIT = 0x0001
+PSPLINK_WINDOW = 3072
 (SOCKET, BIND, LISTEN, ACCEPT, CONNECT, SENDTO, RECVFROM, SENDMSG, RECVMSG, SETSOCKOPT,
  GETSOCKOPT, GETNAME, SHUTDOWN, CLOSE, ABORT, POLL, SELECT, INET_TERM, CBSTAT) = range(0x10, 0x23)
 RES_NTOA, RES_ATON = 0x30, 0x31
@@ -155,8 +157,8 @@ class WireClient:
         return m
 
     # ---- control ----
-    def hello(self, max_payload=65536, game_id=b"PNOU00000"):
-        p = struct.pack("<HHI6sHIIQ16s", 1, 1, max_payload, b"\x00\x11\x22\x33\x44\x55", 0, 0x06060010, 1, 0x1234, game_id)
+    def hello(self, max_payload=65536, game_id=b"PNOU00000", flags=0):
+        p = struct.pack("<HHI6sHIIQ16s", 1, 1, max_payload, b"\x00\x11\x22\x33\x44\x55", flags, 0x06060010, 1, 0x1234, game_id)
         assert len(p) == 48
         m = self.call(HELLO, p)
         f = struct.unpack("<HHIQIIIII6sH33s3x32s", m.payload)
@@ -234,6 +236,9 @@ class WireClient:
 
     def abort(self, fd):
         return self.call(ABORT, struct.pack("<i", fd))
+
+    def credit(self, nbytes):
+        self.send(CREDIT, struct.pack("<I", nbytes), seq=0)
 
     def cancel(self, seq):
         self.send(CANCEL, struct.pack("<I", seq), seq=0)

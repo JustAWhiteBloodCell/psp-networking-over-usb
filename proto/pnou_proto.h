@@ -24,6 +24,10 @@ extern "C" {
 #define PNOU_USB_VID          0x054C      /* WIRE-03 */
 #define PNOU_USB_PID_DEFAULT  0x01CB      /* Placeholder until Q-01 is closed. Must not be 0x01C9. */
 #define PNOU_PSPLINK_CHANNEL  5           /* DEV-05 */
+#define PNOU_PSPLINK_WINDOW   3072u       /* WIRE-80: bytes the host can send before it gets CREDIT */
+#define PNOU_PSPLINK_PAYLOAD  2048u       /* DEV-06: max_payload in PSPLINK mode */
+
+#define PNOU_HELLO_F_CREDIT   0x0001      /* hello_req.flags: credit flow control (WIRE-80) */
 
 #define PNOU_TYPE_REPLY       0x80        /* Bit 7 of type: reply */
 #define PNOU_FLAG_ERROR       0x0001      /* Reply has only ret and err */
@@ -37,6 +41,7 @@ enum pnou_type {
 	PNOU_EVENT       = 0x04,
 	PNOU_CANCEL      = 0x05,
 	PNOU_LOG         = 0x06,
+	PNOU_CREDIT      = 0x07,
 	/* Socket RPC */
 	PNOU_SOCKET      = 0x10,
 	PNOU_BIND        = 0x11,
@@ -133,7 +138,7 @@ typedef struct pnou_hello_req {
 	uint16_t max_version;
 	uint32_t max_payload;
 	uint8_t  mac[6];
-	uint16_t pad;
+	uint16_t flags;      /* PNOU_HELLO_F_* */
 	uint32_t fw_version;
 	uint32_t psp_model;
 	uint64_t boot_id;

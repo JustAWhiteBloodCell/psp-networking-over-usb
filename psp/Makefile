@@ -1,0 +1,31 @@
+# Builds all PSP modules and test modules. Needs the pspdev toolchain in PATH.
+#   make          build everything
+#   make stage    copy the .prx files to ../build/ (served as host0:/ by usbhostfs_pc, DOC-65)
+#   make clean
+MODULES = link usbnet shim
+TESTS = $(wildcard tests/cap_*)
+STAGE = ../build
+
+.PHONY: all clean stage $(MODULES) $(TESTS)
+
+all: $(MODULES) $(TESTS)
+
+link:
+	$(MAKE) -C link
+
+usbnet: link
+	$(MAKE) -C usbnet
+
+shim: link
+	$(MAKE) -C shim
+
+$(TESTS):
+	$(MAKE) -C $@
+
+stage: all
+	mkdir -p $(STAGE)/psp $(STAGE)/tests
+	cp link/usbnet_link.prx usbnet/usbnet.prx shim/usbnet_shim.prx shim/stub/usbnet_stub.prx $(STAGE)/psp/
+	for t in $(TESTS); do cp $$t/$$(basename $$t).prx $(STAGE)/tests/; done
+
+clean:
+	for d in $(MODULES) $(TESTS); do $(MAKE) -C $$d clean; done

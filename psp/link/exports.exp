@@ -1,0 +1,29 @@
+# usbnet_link.prx (component B-k) exports.
+
+PSP_BEGIN_EXPORTS
+
+PSP_EXPORT_START(syslib, 0, 0x8000)
+PSP_EXPORT_FUNC_HASH(module_start)
+PSP_EXPORT_FUNC_HASH(module_stop)
+PSP_EXPORT_VAR_HASH(module_info)
+PSP_EXPORT_END
+
+# System calls for usbnet.prx (B-u, user mode).
+PSP_EXPORT_START(usbnet_link, 0, 0x4001)
+PSP_EXPORT_FUNC(pnouLinkRpc)
+PSP_EXPORT_FUNC(pnouLinkCancel)
+PSP_EXPORT_FUNC(pnouLinkGetInfo)
+PSP_EXPORT_FUNC(pnouLinkWaitChange)
+PSP_EXPORT_FUNC(pnouLinkLog)
+PSP_EXPORT_END
+
+# The same calls for kernel modules (component A, UNET-07).
+PSP_EXPORT_START(usbnet_link_driver, 0, 0x0001)
+PSP_EXPORT_FUNC(pnouLinkRpc)
+PSP_EXPORT_FUNC(pnouLinkCancel)
+PSP_EXPORT_FUNC(pnouLinkGetInfo)
+PSP_EXPORT_FUNC(pnouLinkWaitChange)
+PSP_EXPORT_FUNC(pnouLinkLog)
+PSP_EXPORT_END
+
+PSP_END_EXPORTS

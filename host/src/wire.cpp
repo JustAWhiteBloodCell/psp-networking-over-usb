@@ -84,6 +84,7 @@ const char *pnou_type_name(uint8_t type) {
 	case PNOU_EVENT: return "EVENT";
 	case PNOU_CANCEL: return "CANCEL";
 	case PNOU_LOG: return "LOG";
+	case PNOU_CREDIT: return "CREDIT";
 	case PNOU_SOCKET: return "SOCKET";
 	case PNOU_BIND: return "BIND";
 	case PNOU_LISTEN: return "LISTEN";

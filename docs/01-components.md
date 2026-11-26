@@ -18,22 +18,22 @@ Update this register when the status of a component changes.
 | P   | Wire protocol    | Shared        | C header       | DOC-10     | PROTOTYPE | none              | TEST-22 to TEST-31        |
 | X   | Translation      | Host (in C)   | C++ (PPSSPP)   | DOC-50     | PROTOTYPE | PPSSPP files      | TEST-20, TEST-30, TEST-60 |
 | C   | psp-nou-host     | Host          | C++17, libusb  | DOC-40     | PROTOTYPE | P, X              | TEST-21 to TEST-31        |
-| B   | usbnet.prx       | PSP kernel    | C, PSPSDK      | DOC-30     | DESIGN | P                 | TEST-42 to TEST-47        |
-| A   | usbnet_shim.prx  | PSP kernel    | C, PSPSDK, CFW SDK | DOC-20 | DESIGN | B                 | TEST-40, TEST-41          |
+| B   | usbnet.prx (B-u), usbnet_link.prx (B-k) | PSP user, kernel | C, PSPSDK | DOC-30 | PROTOTYPE | P                 | TEST-42 to TEST-47        |
+| A   | usbnet_shim.prx  | PSP kernel    | C, PSPSDK, CFW SDK | DOC-20 | PROTOTYPE | B                 | TEST-40, TEST-41          |
 | T   | Wire client lib  | Host          | Python 3       | DOC-60     | PROTOTYPE | P                 | (is a test tool)          |
-| H   | pnou-harness     | Host          | Python 3       | DOC-65     | DESIGN | T, R, PSPLINK     | CAP-18                    |
+| H   | pnou-harness     | Host          | Python 3       | DOC-65     | PROTOTYPE | T, R, PSPLINK     | CAP-18                    |
 | R   | pnou-peer        | Host          | Python 3       | DOC-60 4   | PROTOTYPE | none              | (is a test tool)          |
-| L   | pnoutest library and test modules | PSP user | C, PSPSDK | DOC-60 5 | DESIGN | B              | (is a test tool)          |
+| L   | pnoutest library and test modules | PSP user | C, PSPSDK | DOC-60 5 | PROTOTYPE | B              | (is a test tool)          |
 | K   | pnou_cp.prx      | PSP user      | C, PSPSDK      | DOC-65 7   | DESIGN | PSPLINK           | (is a test tool)          |
 
 ## 3. Sub-parts
 
 | ID  | Parent | Name                | Doc section       | Status |
 |-----|--------|---------------------|-------------------|--------|
-| B1  | B      | USB driver          | DOC-30 section 3  | DESIGN |
-| B2  | B      | RPC client          | DOC-30 section 4  | DESIGN |
-| B3  | B      | API exports         | DOC-30 section 5  | DESIGN |
-| B4  | B      | Local state         | DOC-30 section 6  | DESIGN |
+| B1  | B      | USB driver          | DOC-30 section 3  | PROTOTYPE |
+| B2  | B      | RPC client          | DOC-30 section 4  | PROTOTYPE |
+| B3  | B      | API exports         | DOC-30 section 5  | PROTOTYPE |
+| B4  | B      | Local state         | DOC-30 section 6  | PROTOTYPE |
 | C1  | C      | USB link            | DOC-40 section 4  | PROTOTYPE |
 | C2  | C      | Dispatcher          | DOC-40 section 5  | PROTOTYPE |
 | C3  | C      | Socket table        | DOC-40 section 6  | PROTOTYPE |
@@ -42,7 +42,7 @@ Update this register when the status of a component changes.
 | C6  | C      | Resolver pool       | DOC-40 section 7  | PROTOTYPE |
 | C7  | C      | Config and log      | DOC-40 section 8  | PROTOTYPE |
 | B1n | B1     | NATIVE backend      | DOC-30 section 3  | DESIGN |
-| B1p | B1     | PSPLINK backend     | DOC-65 section 3  | DESIGN |
+| B1p | B1     | PSPLINK backend     | DOC-65 section 3  | PROTOTYPE |
 
 ## 4. Implementation status
 
@@ -63,6 +63,22 @@ Last update: 2026-11-26. Build order steps 1 to 4 are done (section 5).
 | L1 unit tests | Done | 10 tests: `build/host/pnou_unit_tests`. |
 | L2 wire suites | Done | 49 tests: `tests/wire/test_wire.py`. They pass 3 times in sequence with ASan and UBSan, with no sanitizer report. |
 | R pnou-peer | Partly done | tcp-echo, tcp-source, tcp-sink, tcp-rst, tcp-slow, udp-echo. Not done: tcp-connect-back, udp-bcast, http, dns, control. |
+
+### 4.1 PSP side (2026-11-26)
+
+No part has run on a PSP yet (RISK-15). All parts build with psp-gcc with no warning (-Werror).
+
+| Item | Status | Evidence or gap |
+|------|--------|-----------------|
+| B-k `psp/link` | Built, simulated | 11 KiB. RPC slots, HELLO and PING, framer, CREDIT. L2s with ASan and UBSan. |
+| B-k PSPLINK backend | Built | usbhostfs channel 5. Functions found at run time (DEV-04). Not run on a PSP. |
+| B-k NATIVE backend | Not done | `backend_native.c` is a placeholder (build order step 12). |
+| B-u `psp/usbnet` | Built, simulated | 23 KiB, no libc (DEC-21). 60 of 76 NIDs implemented. `tools/check_nids.py`: 53 NIDs the same as PSPSDK, 0 different. |
+| B-u gaps | Not done | Sendmsg, Recvmsg (EOPNOTSUPP), Tcpcbstat, Udpcbstat, apctl scan and BSS calls (UNSUP stubs), UNET-23 cancel on thread delete. |
+| A `psp/shim` | Built | WLAN state, load redirection (DEC-20), netconf, CheckNetParam. Not run: Q-02, Q-19. GetNetParam is not done. |
+| L `psp/tests` | Built, simulated | cap_pure, cap_apctl, cap_tcp. Other capabilities: not done. |
+| H `tools/harness` | Built | run, watch, reset, gen-expected, `--shim`, `--dry-run`. Not run with a PSP. |
+| K `pnou_cp.prx` and the native loop | Not done | Needs the NATIVE backend. |
 
 ## 5. Recommended build order
 
@@ -92,16 +108,20 @@ psp-nou/
     third_party/ppsspp/   NetInetConstants.h, NetInetConstants.cpp (copied, GPL)
     tests/           L1 tests
   psp/
-    shim/            component A
-    usbnet/          component B
-    exports/         NID tables (from PPSSPP HLE tables, DEC-11)
+    include/         usbnet_link.h (the B-k API)
+    link/            component B-k (usbnet_link.prx)
+    usbnet/          component B-u (usbnet.prx); exports.exp is made by tools/gen_exports.py (DEC-11)
+    shim/            component A (usbnet_shim.prx) and stub/ (usbnet_stub.prx, DEC-20)
+    tests/           L3 test modules (component L): common/ and one cap_* folder each
   tests/
-    wire/            L2 pytest suites (component T)
-    psp/             L3 test modules, one folder per capability (component L)
+    wire/            L2 and L2s suites (component T)
+    sim/             host simulation of the PSP code (L2s, DEC-22)
     expected/        expected files from psp-wlan (TEST-06)
   tools/
     harness/         pnou-harness (component H)
     peer/            pnou-peer (component R)
     pnou_cp/         pnou_cp.prx (component K)
+    gen_exports.py   makes psp/usbnet/exports.exp and gen_unimpl.c from PPSSPP
+    check_nids.py    compares the PSPSDK stub NIDs with the B-u exports
   build/             build output, served as host0:/ (DOC-65)
 ```

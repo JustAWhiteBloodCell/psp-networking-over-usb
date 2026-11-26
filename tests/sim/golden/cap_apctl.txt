@@ -1,0 +1,21 @@
+[MODULE] cap_apctl
+[TEST] init_twice DOC-30 5.4
+second init = 0x80410a01
+[TEST] handlers UNET-50
+add = 0
+del bad id 100 = 0x80410a82
+[TEST] connect_sequence TEST-42
+state before = 0
+connect again = 0x00000000
+state after = 4
+event 0 -> 2, event 0, error 0x00000000
+event 2 -> 3, event 3, error 0x00000000
+event 3 -> 4, event 4, error 0x00000000
+[TEST] info DOC-30 6.3
+ip has 3 dots = 1
+bad code = 0x80410a02
+[TEST] disconnect DOC-30 6.2
+state = 0
+event 4 -> 0, event 5
+state after term = 0x80410a0d
+[DONE] 5 checks, 0 failed
