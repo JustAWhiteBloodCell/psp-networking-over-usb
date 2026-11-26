@@ -1,0 +1,143 @@
+// psp-nou-host: the host bridge (component C, DOC-40).
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include <poll.h>
+
+#include "bridge.h"
+#include "link.h"
+#include "log.h"
+#include "netinfo.h"
+#include "resolver.h"
+
+static volatile sig_atomic_t g_stop = 0;
+static void on_signal(int) { g_stop = 1; }
+
+static void usage() {
+	fprintf(stderr,
+		"usage: psp-nou-host [options]\n"
+		"  --link <spec>      tcp:<host>:<port> (PSPLINK usbhostfs_pc channel, DEV-08)\n"
+		"                     tcp-listen:<port>  (test link, TEST-01)\n"
+		"                     usb                (not built yet)\n"
+		"                     default: tcp:127.0.0.1:10005\n"
+		"  --ip <a.b.c.d>     IP address that the PSP reports (default: host primary IP)\n"
+		"  --dns <a.b.c.d>    DNS address that the PSP reports\n"
+		"  --ssid <text>      fake SSID (default psp-nou)\n"
+		"  --hosts <file>     extra name-to-address table for the resolver\n"
+		"  --max-payload <n>  largest payload this host accepts (4096..65536)\n"
+		"  --log <level>      error, warn, info, debug, trace (default info)\n");
+}
+
+int main(int argc, char **argv) {
+	std::string linkSpec = "tcp:127.0.0.1:10005";
+	std::string hostsFile;
+	BridgeConfig config;
+	for (int i = 1; i < argc; i++) {
+		const std::string a = argv[i];
+		auto value = [&]() -> std::string {
+			if (i + 1 >= argc) {
+				fprintf(stderr, "%s needs a value\n", a.c_str());
+				exit(2);
+			}
+			return argv[++i];
+		};
+		if (a == "--link") {
+			linkSpec = value();
+		} else if (a == "--ip") {
+			config.hasIpOverride = ip_from_string(value(), &config.ipOverride);
+			if (!config.hasIpOverride) { fprintf(stderr, "bad --ip\n"); return 2; }
+		} else if (a == "--dns") {
+			config.hasDnsOverride = ip_from_string(value(), &config.dnsOverride);
+			if (!config.hasDnsOverride) { fprintf(stderr, "bad --dns\n"); return 2; }
+		} else if (a == "--ssid") {
+			config.ssid = value();
+		} else if (a == "--hosts") {
+			hostsFile = value();
+		} else if (a == "--max-payload") {
+			const long v = strtol(value().c_str(), nullptr, 10);
+			if (v < (long)PNOU_MIN_PAYLOAD || v > (long)PNOU_MAX_PAYLOAD) { fprintf(stderr, "bad --max-payload\n"); return 2; }
+			config.maxPayload = (uint32_t)v;
+		} else if (a == "--log") {
+			LogLevel lvl;
+			if (!log_parse_level(value().c_str(), &lvl)) { fprintf(stderr, "bad --log\n"); return 2; }
+			log_set_level(lvl);
+		} else if (a == "-h" || a == "--help") {
+			usage();
+			return 0;
+		} else {
+			fprintf(stderr, "unknown option %s\n", a.c_str());
+			usage();
+			return 2;
+		}
+	}
+
+	signal(SIGINT, on_signal);
+	signal(SIGTERM, on_signal);
+	signal(SIGPIPE, SIG_IGN);
+
+	std::string error;
+	std::unique_ptr<Link> link = make_link(linkSpec, &error);
+	if (!link) {
+		fprintf(stderr, "psp-nou-host: %s\n", error.c_str());
+		return 1;
+	}
+	Resolver resolver;
+	if (!hostsFile.empty() && !resolver.loadHosts(hostsFile, &error)) {
+		fprintf(stderr, "psp-nou-host: %s\n", error.c_str());
+		return 1;
+	}
+	Bridge bridge(link.get(), &resolver, config);
+
+	bool linkWentDown = false;
+	link->onUp = [&] { bridge.onLinkUp(); };
+	link->onDown = [&] { linkWentDown = true; };  // Handled in the loop, not inside a send.
+
+	LOGI("psp-nou-host: link %s", link->describe().c_str());
+	std::vector<Message> msgs;
+	while (!g_stop) {
+		const int tickMs = link->tick();
+		std::vector<pollfd> fds;
+		if (link->pollFd() >= 0) {
+			fds.push_back({ link->pollFd(), link->pollEvents(), 0 });
+		}
+		const size_t resolverIdx = fds.size();
+		fds.push_back({ resolver.wakeFd(), POLLIN, 0 });
+		const size_t first = bridge.addPollFds(&fds);
+
+		int timeoutMs = -1;
+		const int64_t us = bridge.usUntilNextDeadline();
+		if (us >= 0) timeoutMs = (int)((us + 999) / 1000);
+		if (tickMs >= 0 && (timeoutMs < 0 || tickMs < timeoutMs)) timeoutMs = tickMs;
+
+		const int n = poll(fds.data(), fds.size(), timeoutMs);
+		if (n < 0 && errno != EINTR) {
+			LOGE("poll: %s", strerror(errno));
+			break;
+		}
+		if (n > 0) {
+			if (resolverIdx > 0 && fds[0].revents) {
+				msgs.clear();
+				link->onReady(fds[0].revents, &msgs);
+				for (const Message &m : msgs) {
+					bridge.handle(m);
+				}
+			}
+			if (fds[resolverIdx].revents) {
+				bridge.onResolverReady();
+			}
+			bridge.afterPoll(fds, first);
+		}
+		bridge.processDeadlines();
+		if (linkWentDown) {
+			linkWentDown = false;
+			bridge.onLinkDown();
+		}
+	}
+	LOGI("psp-nou-host: stopped");
+	return 0;
+}

@@ -1,0 +1,107 @@
+# DOC-01: Component register
+
+Update this register when the status of a component changes.
+
+## 1. Status values
+
+| Status     | Meaning                                                    |
+|------------|------------------------------------------------------------|
+| DESIGN     | The design document exists. No code exists.                |
+| PROTOTYPE  | Code exists. Some requirements are not done.               |
+| TESTED     | All requirements are done. The tests in DOC-60 pass.       |
+| RELEASED   | A release contains the component.                          |
+
+## 2. Components
+
+| ID  | Name             | Runs on       | Language       | Design doc | Status | Depends on        | Tests                     |
+|-----|------------------|---------------|----------------|------------|--------|-------------------|---------------------------|
+| P   | Wire protocol    | Shared        | C header       | DOC-10     | PROTOTYPE | none              | TEST-22 to TEST-31        |
+| X   | Translation      | Host (in C)   | C++ (PPSSPP)   | DOC-50     | PROTOTYPE | PPSSPP files      | TEST-20, TEST-30, TEST-60 |
+| C   | psp-nou-host     | Host          | C++17, libusb  | DOC-40     | PROTOTYPE | P, X              | TEST-21 to TEST-31        |
+| B   | usbnet.prx       | PSP kernel    | C, PSPSDK      | DOC-30     | DESIGN | P                 | TEST-42 to TEST-47        |
+| A   | usbnet_shim.prx  | PSP kernel    | C, PSPSDK, CFW SDK | DOC-20 | DESIGN | B                 | TEST-40, TEST-41          |
+| T   | Wire client lib  | Host          | Python 3       | DOC-60     | PROTOTYPE | P                 | (is a test tool)          |
+| H   | pnou-harness     | Host          | Python 3       | DOC-65     | DESIGN | T, R, PSPLINK     | CAP-18                    |
+| R   | pnou-peer        | Host          | Python 3       | DOC-60 4   | PROTOTYPE | none              | (is a test tool)          |
+| L   | pnoutest library and test modules | PSP user | C, PSPSDK | DOC-60 5 | DESIGN | B              | (is a test tool)          |
+| K   | pnou_cp.prx      | PSP user      | C, PSPSDK      | DOC-65 7   | DESIGN | PSPLINK           | (is a test tool)          |
+
+## 3. Sub-parts
+
+| ID  | Parent | Name                | Doc section       | Status |
+|-----|--------|---------------------|-------------------|--------|
+| B1  | B      | USB driver          | DOC-30 section 3  | DESIGN |
+| B2  | B      | RPC client          | DOC-30 section 4  | DESIGN |
+| B3  | B      | API exports         | DOC-30 section 5  | DESIGN |
+| B4  | B      | Local state         | DOC-30 section 6  | DESIGN |
+| C1  | C      | USB link            | DOC-40 section 4  | PROTOTYPE |
+| C2  | C      | Dispatcher          | DOC-40 section 5  | PROTOTYPE |
+| C3  | C      | Socket table        | DOC-40 section 6  | PROTOTYPE |
+| C4  | C      | Translation         | DOC-50            | PROTOTYPE |
+| C5  | C      | Event loop          | DOC-40 section 3  | PROTOTYPE |
+| C6  | C      | Resolver pool       | DOC-40 section 7  | PROTOTYPE |
+| C7  | C      | Config and log      | DOC-40 section 8  | PROTOTYPE |
+| B1n | B1     | NATIVE backend      | DOC-30 section 3  | DESIGN |
+| B1p | B1     | PSPLINK backend     | DOC-65 section 3  | DESIGN |
+
+## 4. Implementation status
+
+Last update: 2026-11-26. Build order steps 1 to 4 are done (section 5).
+
+| Item | Status | Evidence or gap |
+|------|--------|-----------------|
+| `proto/pnou_proto.h` | Done | Size checks compile in C++ (static_assert). Not compiled with psp-gcc yet. |
+| PPSSPP translation files | Done | `host/third_party/ppsspp/` is a copy with no change. `SOURCE_COMMIT` gives the PPSSPP commit. |
+| C1 TCP links (`tcp:`, `tcp-listen:`) | Done | DEV-08, TEST-01. |
+| C1 USB link (libusb) | Not done | Build order step 12. libusb-1.0 development files are not on the development host. |
+| C2 to C5 socket calls | Done | SOCKET, BIND, LISTEN, ACCEPT, CONNECT, SENDTO, RECVFROM, SET/GETSOCKOPT, GETNAME, SHUTDOWN, CLOSE, ABORT, POLL, SELECT, INET_TERM. |
+| SENDMSG, RECVMSG, CBSTAT | Not done | The host replies EOPNOTSUPP. XLAT-30 to XLAT-32 and Q-08 are open. |
+| C6 resolver | Partly done | NTOA, ATON, hosts file (HOST-51), timeout (HOST-54). Not done: infra-dns.json (HOST-50, HOST-52). |
+| C7 options | Partly done | `--link`, `--ip`, `--dns`, `--ssid`, `--hosts`, `--max-payload`, `--log`. Not done: `--bind`, `--device`, `--pid`. |
+| HOST-13 host PING, HOST-20 IP_CHANGED | Not done | Needed for the USB link. |
+| macOS and Windows (HOST-02) | Not done | The shim `SocketCompat.h` stops the Windows build with an error. |
+| L1 unit tests | Done | 10 tests: `build/host/pnou_unit_tests`. |
+| L2 wire suites | Done | 49 tests: `tests/wire/test_wire.py`. They pass 3 times in sequence with ASan and UBSan, with no sanitizer report. |
+| R pnou-peer | Partly done | tcp-echo, tcp-source, tcp-sink, tcp-rst, tcp-slow, udp-echo. Not done: tcp-connect-back, udp-bcast, http, dns, control. |
+
+## 5. Recommended build order
+
+1. P: write `pnou_proto.h` (structs and constants from DOC-10). Share it with B and C.
+2. X and C3: copy the PPSSPP files. Write TEST-20 and TEST-21.
+3. C with the TCP links (TEST-01, DEV-08). Write T and R.
+4. Make the L2 suites pass (TEST-22 to TEST-31).
+5. H with the PSPLINK loop (DOC-65 section 4). Use a "hello" test module first.
+6. B1p: send HELLO and PING to C through PSPLINK channel 5 (CAP-01).
+7. L: the pnoutest library. Run each test module on the `ppsspp` target first.
+8. B2 and B3 for sceNetInet. Load B by hand with `ldstart` (no A yet).
+9. B4 apctl and resolver.
+10. A. Then CAP-02, CAP-03, CAP-04 and CAP-18.
+11. `gen-expected` on `psp-wlan`. Then the differential runs on `psp-nou`.
+12. B1n and C1 libusb. K and the native loop (CAP-19, CAP-20).
+13. L5 game tests.
+
+Note: Steps 5 to 11 need no native USB code. PSPLINK carries the link.
+
+## 6. Repository layout
+
+```
+psp-nou/
+  docs/              this design
+  proto/             pnou_proto.h (component P)
+  host/              component C
+    third_party/ppsspp/   NetInetConstants.h, NetInetConstants.cpp (copied, GPL)
+    tests/           L1 tests
+  psp/
+    shim/            component A
+    usbnet/          component B
+    exports/         NID tables (from PPSSPP HLE tables, DEC-11)
+  tests/
+    wire/            L2 pytest suites (component T)
+    psp/             L3 test modules, one folder per capability (component L)
+    expected/        expected files from psp-wlan (TEST-06)
+  tools/
+    harness/         pnou-harness (component H)
+    peer/            pnou-peer (component R)
+    pnou_cp/         pnou_cp.prx (component K)
+  build/             build output, served as host0:/ (DOC-65)
+```
