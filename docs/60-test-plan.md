@@ -7,6 +7,7 @@
 | L1    | Host unit tests    | No          | C++ test binary (`host/tests`)        | Translation, fd allocation, parked operations.  |
 | L2    | Wire tests         | No          | Python wire client + `pnou-peer`      | Component C through the TCP link.               |
 | L2s   | Host simulation    | No          | `tests/sim` + `tests/wire/test_sim.py`| B-k, B-u and the L3 test modules, compiled for the host, with C. |
+| L2u   | USB link           | No (sudo)   | `tests/usb` + `tools/usbgadget`       | C with `--link usb` against a fake PSP on dummy_hcd. The PSP side is the wire client or L2s. |
 | L3    | PSP tests          | Yes         | `pnou-harness run` (DOC-65)           | A and B on a real PSP. One module per capability.|
 | L4    | Conformance        | Yes         | pspautotests `tests/net/inet` through `pnou-harness` | Firmware behavior compared with psp-nou. |
 | L5    | Game tests         | Yes         | Operator with a check list            | Real games and homebrew.                        |
@@ -29,6 +30,21 @@ to C with credit flow control, as in PSPLINK mode.
 The simulation does not test USB, PSPLINK, kernel memory checks, module loading
 or Component A. Its golden files (`tests/sim/golden/`) are a regression record only.
 They are not expected files (TEST-06).
+
+### 1.2 L2u: USB link with a fake PSP
+
+`tools/usbgadget/pnou_gadget.py` (root) makes a USB device on `dummy_hcd` with the psp-nou
+descriptors (WIRE-01 to WIRE-04), with FunctionFS. It relays the device to a TCP port: the PSP side
+of a test connects there as to the TCP test link. A TCP close is a USB detach.
+
+The USB part is real: libusb, usbfs, the host controller driver, bulk transfers and ZLPs. B1n is
+not in L2u: it uses the PSP USB driver API, which only a PSP has.
+
+```bash
+python3 -m unittest discover -s tests/usb -v
+```
+
+It needs sudo with no password. It is not in `tests/wire` for that reason.
 
 ## 2. Capabilities
 

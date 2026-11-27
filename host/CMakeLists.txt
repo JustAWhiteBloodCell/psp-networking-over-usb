@@ -30,8 +30,19 @@ target_compile_options(pnou_core PRIVATE -Wall -Wextra -Wno-unused-parameter)
 add_executable(psp-nou-host src/main.cpp)
 target_link_libraries(psp-nou-host PRIVATE pnou_core)
 
-# The libusb link (C1, build order step 12) is not built yet. It will be optional:
-# find_package(PkgConfig) / pkg_check_modules(LIBUSB libusb-1.0).
+# The USB link (C1) needs libusb-1.0. Without it, the host builds with the TCP links only.
+find_package(PkgConfig)
+if(PkgConfig_FOUND)
+  pkg_check_modules(LIBUSB IMPORTED_TARGET libusb-1.0)
+endif()
+if(LIBUSB_FOUND)
+  target_sources(pnou_core PRIVATE src/link_usb.cpp)
+  target_compile_definitions(pnou_core PUBLIC PNOU_HAVE_LIBUSB)
+  target_link_libraries(pnou_core PUBLIC PkgConfig::LIBUSB)
+  message(STATUS "psp-nou-host: USB link with libusb ${LIBUSB_VERSION}")
+else()
+  message(STATUS "psp-nou-host: no libusb-1.0. The USB link is not built.")
+endif()
 
 enable_testing()
 add_executable(pnou_unit_tests tests/unit_tests.cpp)

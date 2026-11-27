@@ -14,7 +14,7 @@ BUILD_PRX = 1
 PRX_EXPORTS = exports.exp
 
 USE_KERNEL_LIBS = 1
-LIBS = -lpspsystemctrl_kernel -lpspwlan
+LIBS = -lpspsystemctrl_kernel -lpspwlan -lpspusb_driver -lpspusbbus_driver
 
 PSPSDK = $(shell psp-config --pspsdk-path)
 include $(PSPSDK)/lib/build.mak

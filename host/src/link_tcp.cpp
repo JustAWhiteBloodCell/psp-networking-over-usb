@@ -14,6 +14,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "link_usb.h"
 #include "log.h"
 
 namespace {
@@ -273,7 +274,7 @@ void Link::flushQueue() {
 	}
 }
 
-std::unique_ptr<Link> make_link(const std::string &spec, std::string *error) {
+std::unique_ptr<Link> make_link(const std::string &spec, const UsbLinkOptions &usb, std::string *error) {
 	auto parsePort = [&](const std::string &s, int *port) {
 		char *end = nullptr;
 		long v = strtol(s.c_str(), &end, 10);
@@ -304,8 +305,13 @@ std::unique_ptr<Link> make_link(const std::string &spec, std::string *error) {
 		return link;
 	}
 	if (spec == "usb") {
-		*error = "the usb link is not built yet (build order step 12). Use --link tcp:127.0.0.1:10005 with PSPLINK.";
+#ifdef PNOU_HAVE_LIBUSB
+		return make_usb_link(usb, error);
+#else
+		(void)usb;
+		*error = "this psp-nou-host has no USB link: build it with libusb-1.0 (libusb-1.0-0-dev)";
 		return nullptr;
+#endif
 	}
 	*error = "unknown --link value: " + spec;
 	return nullptr;

@@ -27,6 +27,7 @@
 | DEC-21 | B-u links no C library. `mini.c` has the few functions it needs. | newlib and the PSPSDK glue made B-u 169 KiB. Without them it is 23 KiB. Games need their user memory. | newlib. |
 | DEC-22 | Compile the PSP code also for the host (L2s, tests/sim).      | Most faults in B-k and B-u are found with no PSP, and with sanitizers.                  | Test the PSP code only on the PSP.                                                    |
 | DEC-23 | Restart commands (CTL) in B-k, each one in or out of the build by a define (DOC-10 section 10). | NATIVE mode has no `pspsh reset`. Three operations are sufficient: XMB, start an EBOOT, full reboot. A release build has none. | A run-time switch in `psp-nou.ini`. The code stays in the module, and a wrong ini enables it. |
+| DEC-24 | Test C1 with a fake PSP: a FunctionFS gadget on dummy_hcd, relayed to TCP (L2u). Detach is the host device with authorized=0. | The USB host side (libusb, usbfs, ZLPs, detach) is tested with no PSP. The PSP side of the tests is the wire client or L2s. | Wait for the PSP. Or a USB/IP device: no host controller driver, so no real detach. UDC unbind as detach: FunctionFS does not bind again. |
 
 ## 2. Risks
 
@@ -34,7 +35,7 @@
 |---------|--------------------------------------------------------------------------------------------|--------------------------------------------|---------------------------------------------------------------------------|
 | RISK-01 | The USB bus driver API (sceUsbbd*) has differences between firmware versions.              | B1 does not start on some firmware.        | Use the usbhostfs code. It runs on 6.60 and 6.61. Test on each target.    |
 | RISK-02 | The USB port is exclusive. Mass storage, camera, GPS and usbhostfs cannot run at the same time. | A game that uses USB accessories fails. | Document the limit. A can disable itself for games in a block list.      |
-| RISK-03 | Kernel memory is low. 2 x 64 KiB DMA buffers can fail to allocate.                         | B does not start.                          | Reduce max_payload in HELLO to 16 KiB. Put buffers in user memory.        |
+| RISK-03 | Kernel memory is low. 2 x 64 KiB DMA buffers can fail to allocate.                         | B does not start.                          | Done: B1n uses 16 KiB (PNOU_NATIVE_PAYLOAD). If that also fails, put the buffers in user memory. |
 | RISK-04 | The PSP IP is the host LAN address. Games that give their IP to a server get a LAN address.| Peer-to-peer games fail behind NAT.        | Same limit as PPSSPP. `--ip` option. UPnP on the host later.              |
 | RISK-05 | A game reads WLAN state through a function that A does not hook.                           | The game says "WLAN off".                  | Log unknown sceWlan* calls. Add hooks when found.                         |
 | RISK-06 | Firmware sceSsl supports only old TLS.                                                     | HTTPS to modern servers fails.             | Out of scope for version 1. A later host mode can end TLS on the host.    |

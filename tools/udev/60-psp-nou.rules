@@ -1,0 +1,4 @@
+# psp-nou: let psp-nou-host open the PSP without root (DOC-40 HOST-03).
+# Install:  sudo cp tools/udev/60-psp-nou.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+# The PID is the psp-nou placeholder 01cb (Q-01). Change it here and in --pid if Q-01 picks another.
+SUBSYSTEM=="usb", ATTR{idVendor}=="054c", ATTR{idProduct}=="01cb", MODE="0660", GROUP="plugdev", TAG+="uaccess"

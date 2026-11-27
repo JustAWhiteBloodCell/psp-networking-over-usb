@@ -51,6 +51,8 @@ public:
 	std::function<void()> onDown;
 };
 
-// Parses a --link value: "tcp:<host>:<port>" (client, DEV-08) or "tcp-listen:<port>" (TEST-01).
-// "usb" is not built yet (step 12 of the build order). Returns nullptr and sets error on failure.
-std::unique_ptr<Link> make_link(const std::string &spec, std::string *error);
+struct UsbLinkOptions;
+
+// Parses a --link value: "usb" (DOC-40 4; usb options apply), "tcp:<host>:<port>" (client,
+// DEV-08) or "tcp-listen:<port>" (TEST-01). Returns nullptr and sets error on failure.
+std::unique_ptr<Link> make_link(const std::string &spec, const UsbLinkOptions &usb, std::string *error);

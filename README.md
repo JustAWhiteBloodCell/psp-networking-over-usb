@@ -78,6 +78,30 @@ PSPLINK's `usbhostfs_pc` forwards async channel 5 to TCP port 10005 (DOC-65):
 ./build/host/psp-nou-host --link tcp:127.0.0.1:10005
 ```
 
+## Run the bridge on the USB link (native mode)
+
+```bash
+./build/host/psp-nou-host --link usb
+```
+
+It needs libusb-1.0 at build time (`libusb-1.0-0-dev`). To run it without root, install the udev rule:
+
+```bash
+sudo cp tools/udev/60-psp-nou.rules /etc/udev/rules.d/
+```
+
+```bash
+sudo udevadm control --reload
+```
+
+Test the USB link with no PSP (L2u: a fake PSP on `dummy_hcd`; needs sudo with no password):
+
+```bash
+python3 -m unittest discover -s tests/usb -v
+```
+
+The PSP side of native mode (`psp/link/backend_native.c`) has not run on a PSP yet.
+
 ## Restart the PSP from the host
 
 Start the bridge with `--ctl-port 10010` (the harness does this). Then:

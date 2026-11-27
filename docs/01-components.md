@@ -41,7 +41,7 @@ Update this register when the status of a component changes.
 | C5  | C      | Event loop          | DOC-40 section 3  | PROTOTYPE |
 | C6  | C      | Resolver pool       | DOC-40 section 7  | PROTOTYPE |
 | C7  | C      | Config and log      | DOC-40 section 8  | PROTOTYPE |
-| B1n | B1     | NATIVE backend      | DOC-30 section 3  | DESIGN |
+| B1n | B1     | NATIVE backend      | DOC-30 section 3  | PROTOTYPE |
 | B1p | B1     | PSPLINK backend     | DOC-65 section 3  | PROTOTYPE |
 
 ## 4. Implementation status
@@ -53,12 +53,13 @@ Last update: 2026-11-26. Build order steps 1 to 4 are done (section 5).
 | `proto/pnou_proto.h` | Done | Size checks compile in C++ (static_assert). Not compiled with psp-gcc yet. |
 | PPSSPP translation files | Done | `host/third_party/ppsspp/` is a copy with no change. `SOURCE_COMMIT` gives the PPSSPP commit. |
 | C1 TCP links (`tcp:`, `tcp-listen:`) | Done | DEV-08, TEST-01. |
-| C1 USB link (libusb) | Not done | Build order step 12. libusb-1.0 development files are not on the development host. |
+| C1 USB link (libusb) | Done, dummy_hcd only | `host/src/link_usb.cpp`. libusb in its own thread, one eventfd to the main loop. L2u (`tests/usb`, 13 tests) against a fake PSP on dummy_hcd: sizes and ZLPs to 64 KiB, order, detach, re-attach, bridge restart, host PING. Clean with ASan and TSan. Not run with a PSP. |
 | C2 to C5 socket calls | Done | SOCKET, BIND, LISTEN, ACCEPT, CONNECT, SENDTO, RECVFROM, SET/GETSOCKOPT, GETNAME, SHUTDOWN, CLOSE, ABORT, POLL, SELECT, INET_TERM. |
 | SENDMSG, RECVMSG, CBSTAT | Not done | The host replies EOPNOTSUPP. XLAT-30 to XLAT-32 and Q-08 are open. |
 | C6 resolver | Partly done | NTOA, ATON, hosts file (HOST-51), timeout (HOST-54). Not done: infra-dns.json (HOST-50, HOST-52). |
-| C7 options | Partly done | `--link`, `--ip`, `--dns`, `--ssid`, `--hosts`, `--max-payload`, `--log`. Not done: `--bind`, `--device`, `--pid`. |
-| HOST-13 host PING, HOST-20 IP_CHANGED | Not done | Needed for the USB link. |
+| C7 options | Partly done | `--link`, `--pid`, `--device`, `--ip`, `--dns`, `--ssid`, `--hosts`, `--max-payload`, `--log`, `--ctl-port`. Not done: `--bind`, `--infra-dns`. |
+| HOST-13 host PING | Done | In the USB link. |
+| HOST-20 IP_CHANGED | Not done | |
 | macOS and Windows (HOST-02) | Not done | The shim `SocketCompat.h` stops the Windows build with an error. |
 | L1 unit tests | Done | 10 tests: `build/host/pnou_unit_tests`. |
 | L2 wire suites | Done | 49 tests: `tests/wire/test_wire.py`. They pass 3 times in sequence with ASan and UBSan, with no sanitizer report. |
@@ -72,7 +73,7 @@ No part has run on a PSP yet (RISK-15). All parts build with psp-gcc with no war
 |------|--------|-----------------|
 | B-k `psp/link` | Built, simulated | 11 KiB. RPC slots, HELLO and PING, framer, CREDIT. L2s with ASan and UBSan. |
 | B-k PSPLINK backend | Built | usbhostfs channel 5. Functions found at run time (DEV-04). Not run on a PSP. |
-| B-k NATIVE backend | Not done | `backend_native.c` is a placeholder (build order step 12). |
+| B-k NATIVE backend | Written, not run | `backend_native.c`: sceUsbbd driver after usbhostfs, 16 KiB max_payload (RISK-03). It compiles and links. It has not run on a PSP; L2u does not test it (RISK-15). |
 | CTL restart commands (DOC-10 10) | Done, simulation only | B-k `ctl.c` (EXIT_VSH, LOADEXEC, COLD_RESET; one define each, `make CTL=0` removes all), bridge `--ctl-port`, `tools/pnou_ctl.py`, `pnou-harness reset --ctl`. Not run on a PSP. |
 | B-u `psp/usbnet` | Built, simulated | 23 KiB, no libc (DEC-21). 60 of 76 NIDs implemented. `tools/check_nids.py`: 53 NIDs the same as PSPSDK, 0 different. |
 | B-u gaps | Not done | Sendmsg, Recvmsg (EOPNOTSUPP), Tcpcbstat, Udpcbstat, apctl scan and BSS calls (UNSUP stubs), UNET-23 cancel on thread delete. |

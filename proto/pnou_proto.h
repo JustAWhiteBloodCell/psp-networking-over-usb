@@ -26,6 +26,7 @@ extern "C" {
 #define PNOU_PSPLINK_CHANNEL  5           /* DEV-05 */
 #define PNOU_PSPLINK_WINDOW   3072u       /* WIRE-80: bytes the host can send before it gets CREDIT */
 #define PNOU_PSPLINK_PAYLOAD  2048u       /* DEV-06: max_payload in PSPLINK mode */
+#define PNOU_NATIVE_PAYLOAD   16384u      /* B1n max_payload: kernel memory (RISK-03) */
 
 #define PNOU_HELLO_F_CREDIT   0x0001      /* hello_req.flags: credit flow control (WIRE-80) */
 #define PNOU_HELLO_F_CTL_EXIT_VSH   0x0002 /* hello_req.flags: CTL ops in this B-k build (WIRE-91) */

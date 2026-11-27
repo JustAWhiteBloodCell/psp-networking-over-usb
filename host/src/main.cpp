@@ -12,6 +12,7 @@
 #include "bridge.h"
 #include "ctl_server.h"
 #include "link.h"
+#include "link_usb.h"
 #include "log.h"
 #include "netinfo.h"
 #include "resolver.h"
@@ -22,10 +23,12 @@ static void on_signal(int) { g_stop = 1; }
 static void usage() {
 	fprintf(stderr,
 		"usage: psp-nou-host [options]\n"
-		"  --link <spec>      tcp:<host>:<port> (PSPLINK usbhostfs_pc channel, DEV-08)\n"
+		"  --link <spec>      usb                (psp-nou USB device, DOC-40 4)\n"
+		"                     tcp:<host>:<port>  (PSPLINK usbhostfs_pc channel, DEV-08)\n"
 		"                     tcp-listen:<port>  (test link, TEST-01)\n"
-		"                     usb                (not built yet)\n"
 		"                     default: tcp:127.0.0.1:10005\n"
+		"  --pid <hex>        USB PID for --link usb (default %04x)\n"
+		"  --device <b>:<a>   USB bus and address for --link usb (default: first found)\n"
 		"  --ip <a.b.c.d>     IP address that the PSP reports (default: host primary IP)\n"
 		"  --dns <a.b.c.d>    DNS address that the PSP reports\n"
 		"  --ssid <text>      fake SSID (default psp-nou)\n"
@@ -33,7 +36,7 @@ static void usage() {
 		"  --max-payload <n>  largest payload this host accepts (4096..65536)\n"
 		"  --log <level>      error, warn, info, debug, trace (default info)\n"
 		"  --ctl-port <n>     control port on 127.0.0.1 for restart commands (DOC-40 8.1).\n"
-		"                     0 = any free port (printed in the log). Default: off\n");
+		"                     0 = any free port (printed in the log). Default: off\n", PNOU_USB_PID_DEFAULT);
 }
 
 int main(int argc, char **argv) {
@@ -41,6 +44,7 @@ int main(int argc, char **argv) {
 	std::string hostsFile;
 	BridgeConfig config;
 	long ctlPort = -1;
+	UsbLinkOptions usb;
 	for (int i = 1; i < argc; i++) {
 		const std::string a = argv[i];
 		auto value = [&]() -> std::string {
@@ -70,6 +74,14 @@ int main(int argc, char **argv) {
 			LogLevel lvl;
 			if (!log_parse_level(value().c_str(), &lvl)) { fprintf(stderr, "bad --log\n"); return 2; }
 			log_set_level(lvl);
+		} else if (a == "--pid") {
+			char *end = nullptr;
+			const std::string v = value();
+			const unsigned long pid = strtoul(v.c_str(), &end, 16);
+			if (v.empty() || *end || pid == 0 || pid > 0xFFFF || pid == 0x01C9) { fprintf(stderr, "bad --pid (not 01c9: WIRE-03)\n"); return 2; }
+			usb.pid = (uint16_t)pid;
+		} else if (a == "--device") {
+			if (sscanf(value().c_str(), "%d:%d", &usb.bus, &usb.address) != 2) { fprintf(stderr, "bad --device\n"); return 2; }
 		} else if (a == "--ctl-port") {
 			ctlPort = strtol(value().c_str(), nullptr, 10);
 			if (ctlPort < 0 || ctlPort > 65535) { fprintf(stderr, "bad --ctl-port\n"); return 2; }
@@ -88,7 +100,7 @@ int main(int argc, char **argv) {
 	signal(SIGPIPE, SIG_IGN);
 
 	std::string error;
-	std::unique_ptr<Link> link = make_link(linkSpec, &error);
+	std::unique_ptr<Link> link = make_link(linkSpec, usb, &error);
 	if (!link) {
 		fprintf(stderr, "psp-nou-host: %s\n", error.c_str());
 		return 1;

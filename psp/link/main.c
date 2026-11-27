@@ -23,8 +23,10 @@ PSP_MODULE_INFO("usbnet_link", 0x1006, 1, 0);
 
 #define NUM_SLOTS     32        /* UNET-20 */
 #define RX_CHUNK      1024
-#define RX_BUF        (2 * (PNOU_HDR_SIZE + 4096))
-#define TX_BUF        (PNOU_HDR_SIZE + 4096)
+/* The largest max_payload of the backends: NATIVE (PNOU_NATIVE_PAYLOAD). */
+#define LINK_PAYLOAD  PNOU_NATIVE_PAYLOAD
+#define RX_BUF        (2 * (PNOU_HDR_SIZE + LINK_PAYLOAD))
+#define TX_BUF        (PNOU_HDR_SIZE + LINK_PAYLOAD)
 #define PING_LIMIT    3         /* DEV-09 */
 #define CREDIT_BATCH  512
 

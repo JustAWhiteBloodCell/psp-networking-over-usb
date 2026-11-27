@@ -66,6 +66,17 @@ Do the procedure that follows at start and after each disconnect:
 | HOST-11 | C1 must add a zero-length packet when required (WIRE-06).                                        |
 | HOST-12 | On a transfer error or LIBUSB_ERROR_NO_DEVICE, C1 must report link loss to C2 (WIRE-61).        |
 | HOST-13 | C1 must send PING each 2 s with no traffic. 3 PINGs with no reply mean link loss.               |
+| HOST-14 | C1 must use seq 0x7F000000 and up for its PINGs. It must not give their replies to C2.          |
+| HOST-15 | C1 must ignore an IN transfer of 0 bytes (UNET-17).                                              |
+
+Implementation notes (`host/src/link_usb.cpp`):
+- libusb runs in a thread of C1. The main loop polls one eventfd. Events go to C2 in order: up,
+  data (one IN transfer each), down.
+- Step 1 checks the device list each 500 ms. It does not use hotplug: that is the same on all
+  platforms. A device that is in the list but cannot be claimed (for example during a detach) is
+  tried again.
+- Messages from the PSP pass through the stream framer (WIRE-70) also on USB. Thus a PSP that puts
+  two messages in one transfer still works.
 
 ## 5. Part C2: Dispatcher
 

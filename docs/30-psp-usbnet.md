@@ -270,6 +270,13 @@ Measured with `psp-size` on 2026-11-26 (PSPLINK backend only):
 | usbnet.prx      | User   | 16 KiB      | 11 KiB  | No C library (mini.c)                      |
 | Threads         | both   |             |         | B-k: 2 x 4 KiB. B-u: apctl (game value), resolver async 4 KiB |
 
-The NATIVE backend adds 2 x (64 KiB + 16) DMA buffers in B-k (RISK-03).
-If the kernel partition has no space, use smaller buffers and a smaller
-max_payload in HELLO.
+The NATIVE backend uses max_payload 16 KiB (PNOU_NATIVE_PAYLOAD), not 64 KiB (RISK-03). B-k then
+has 2 DMA buffers of 16 KiB + 16 and its own receive (2 x) and send buffers for 16 KiB payloads:
+86 KiB of bss in total (`psp-size`, 2026-11-26).
+
+### 8.1 NATIVE backend notes
+
+| ID      | Requirement                                                                                    |
+|---------|------------------------------------------------------------------------------------------------|
+| UNET-17 | B1n must send a ZLP after each transfer whose length is a multiple of 64. This is correct at full speed and at high speed, so B1n does not need to know the speed. At high speed, a 64-multiple that is not a 512-multiple gives one extra empty transfer. C1 ignores empty transfers. |
+| UNET-18 | B1n read() must give the data of one OUT transfer in pieces. It must post the next receive only when all is given (UNET-13 with one buffer). |
