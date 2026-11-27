@@ -73,6 +73,7 @@ No part has run on a PSP yet (RISK-15). All parts build with psp-gcc with no war
 | B-k `psp/link` | Built, simulated | 11 KiB. RPC slots, HELLO and PING, framer, CREDIT. L2s with ASan and UBSan. |
 | B-k PSPLINK backend | Built | usbhostfs channel 5. Functions found at run time (DEV-04). Not run on a PSP. |
 | B-k NATIVE backend | Not done | `backend_native.c` is a placeholder (build order step 12). |
+| CTL restart commands (DOC-10 10) | Done, simulation only | B-k `ctl.c` (EXIT_VSH, LOADEXEC, COLD_RESET; one define each, `make CTL=0` removes all), bridge `--ctl-port`, `tools/pnou_ctl.py`, `pnou-harness reset --ctl`. Not run on a PSP. |
 | B-u `psp/usbnet` | Built, simulated | 23 KiB, no libc (DEC-21). 60 of 76 NIDs implemented. `tools/check_nids.py`: 53 NIDs the same as PSPSDK, 0 different. |
 | B-u gaps | Not done | Sendmsg, Recvmsg (EOPNOTSUPP), Tcpcbstat, Udpcbstat, apctl scan and BSS calls (UNSUP stubs), UNET-23 cancel on thread delete. |
 | A `psp/shim` | Built | WLAN state, load redirection (DEC-20), netconf, CheckNetParam. Not run: Q-02, Q-19. GetNetParam is not done. |

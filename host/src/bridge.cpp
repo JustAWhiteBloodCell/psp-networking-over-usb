@@ -50,6 +50,78 @@ void Bridge::closeSession(const char *why) {
 	resolving_.clear();
 	atonBufLen_.clear();
 	session_ = false;
+	helloFlags_ = 0;
+	std::map<uint32_t, PendingCtl> pending;
+	pending.swap(ctl_);
+	for (auto &kv : pending) {
+		kv.second.done(false, std::string("session closed: ") + why);
+	}
+}
+
+// ---- CTL restart commands (DOC-10 section 10) ------------------------------
+
+const char *Bridge::ctlOpName(uint32_t op) {
+	switch (op) {
+	case PNOU_CTL_EXIT_VSH: return "exit-vsh";
+	case PNOU_CTL_LOADEXEC: return "loadexec";
+	case PNOU_CTL_COLD_RESET: return "cold-reset";
+	default: return "?";
+	}
+}
+
+static uint16_t ctl_flag(uint32_t op) {
+	switch (op) {
+	case PNOU_CTL_EXIT_VSH: return PNOU_HELLO_F_CTL_EXIT_VSH;
+	case PNOU_CTL_LOADEXEC: return PNOU_HELLO_F_CTL_LOADEXEC;
+	case PNOU_CTL_COLD_RESET: return PNOU_HELLO_F_CTL_COLD_RESET;
+	default: return 0;
+	}
+}
+
+void Bridge::ctl(uint32_t op, const std::string &path, CtlDone done) {
+	if (!session_) {
+		done(false, "no session");  // HOST-71
+		return;
+	}
+	const uint16_t flag = ctl_flag(op);
+	if (!flag || !(helloFlags_ & flag)) {
+		done(false, std::string("the PSP build does not have ") + ctlOpName(op));  // WIRE-92
+		return;
+	}
+	pnou_ctl_req q{};
+	q.op = op;
+	if (path.size() >= sizeof(q.path)) {
+		done(false, "path too long");
+		return;
+	}
+	memcpy(q.path, path.data(), path.size());
+	uint32_t seq = ctlSeq_++;
+	if (ctlSeq_ == 0) ctlSeq_ = 0x40000000;
+	ctl_[seq] = PendingCtl{ now_us() + 3000000, std::move(done) };  // HOST-72
+	LOGI("bridge: CTL %s %s", ctlOpName(op), path.c_str());
+	MessageBuilder b(PNOU_CTL, seq);
+	b.add(q);
+	send(b.finish());
+}
+
+void Bridge::onCtlReply(const Message &m) {
+	auto it = ctl_.find(m.hdr.seq);
+	if (it == ctl_.end()) return;
+	PendingCtl p = std::move(it->second);
+	ctl_.erase(it);
+	pnou_reply r{};
+	if (!m.read(0, &r)) {
+		p.done(false, "bad reply");
+	} else if (r.ret == 0) {
+		LOGI("bridge: CTL accepted. The PSP restarts.");
+		p.done(true, "");
+	} else if (r.err == PNOU_EINVAL) {
+		p.done(false, "the PSP refused the request (EINVAL: path must be ms0:/ or ef0:/ and end in .PBP)");
+	} else if (r.err == PNOU_EOPNOTSUPP) {
+		p.done(false, "the PSP does not support this operation (EOPNOTSUPP)");
+	} else {
+		p.done(false, "PSP error " + std::to_string(r.err));
+	}
 }
 
 uint32_t Bridge::pspIp() const {
@@ -82,6 +154,7 @@ void Bridge::handleHello(const Message &m) {
 		link_->setCreditWindow(0);
 	}
 	session_ = true;
+	helloFlags_ = req.flags;
 
 	char gameId[17] = {};
 	memcpy(gameId, req.game_id, 16);
@@ -117,7 +190,10 @@ void Bridge::handle(const Message &m) {
 		return;
 	}
 	if (m.isReply()) {
-		// Replies to host PINGs. Nothing else is expected.
+		if (m.baseType() == PNOU_CTL) {
+			onCtlReply(m);
+		}
+		// Else replies to host PINGs. Nothing else is expected.
 		return;
 	}
 	LOGT("bridge: <- %s seq=%u len=%u", pnou_type_name(m.hdr.type), m.hdr.seq, m.hdr.length);
@@ -1107,6 +1183,9 @@ int64_t Bridge::usUntilNextDeadline() const {
 	for (const auto &kv : resolving_) {
 		if (next < 0 || kv.second < next) next = kv.second;
 	}
+	for (const auto &kv : ctl_) {
+		if (next < 0 || kv.second.deadline < next) next = kv.second.deadline;
+	}
 	if (next < 0) return -1;
 	return std::max<int64_t>(0, next - now_us());
 }
@@ -1133,6 +1212,15 @@ void Bridge::processDeadlines() {
 			send(make_error_reply(type, it->first, (int32_t)PNOU_RES_ERR_TIMEOUT, 0));
 			atonBufLen_.erase(it->first);
 			it = resolving_.erase(it);
+		} else {
+			++it;
+		}
+	}
+	for (auto it = ctl_.begin(); it != ctl_.end();) {
+		if (now >= it->second.deadline) {
+			CtlDone done = std::move(it->second.done);
+			it = ctl_.erase(it);
+			done(false, "timeout");  // HOST-72
 		} else {
 			++it;
 		}

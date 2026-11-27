@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -44,6 +45,13 @@ public:
 	// Microseconds until the next deadline, or -1 if there is none.
 	int64_t usUntilNextDeadline() const;
 	void processDeadlines();
+
+	// CTL restart commands (DOC-10 section 10). done runs once: ok, or not ok with a reason.
+	using CtlDone = std::function<void(bool ok, const std::string &text)>;
+	void ctl(uint32_t op, const std::string &path, CtlDone done);
+	// The PNOU_HELLO_F_CTL_* bits of the session (WIRE-91).
+	uint16_t ctlOps() const { return session_ ? (uint16_t)(helloFlags_ & PNOU_HELLO_F_CTL_MASK) : 0; }
+	static const char *ctlOpName(uint32_t op);
 
 	bool hasSession() const { return session_; }
 	uint64_t sessionId() const { return sessionId_; }
@@ -104,6 +112,12 @@ private:
 	bool portInUse(const InetSocket *s, uint32_t addr, uint16_t port);
 	uint32_t pspIp() const;
 
+	struct PendingCtl {
+		int64_t deadline;
+		CtlDone done;
+	};
+	void onCtlReply(const Message &m);
+
 	Link *link_;
 	Resolver *resolver_;
 	BridgeConfig config_;
@@ -116,6 +130,9 @@ private:
 	uint64_t sessionId_ = 0;
 	uint32_t maxPayload_ = PNOU_MAX_PAYLOAD;
 	bool needRetryAll_ = false;
+	uint16_t helloFlags_ = 0;
+	std::map<uint32_t, PendingCtl> ctl_;  // seq -> pending CTL (HOST-72)
+	uint32_t ctlSeq_ = 0x40000000;        // The host's own seq space for CTL
 };
 
 int64_t now_us();

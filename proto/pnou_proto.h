@@ -28,6 +28,10 @@ extern "C" {
 #define PNOU_PSPLINK_PAYLOAD  2048u       /* DEV-06: max_payload in PSPLINK mode */
 
 #define PNOU_HELLO_F_CREDIT   0x0001      /* hello_req.flags: credit flow control (WIRE-80) */
+#define PNOU_HELLO_F_CTL_EXIT_VSH   0x0002 /* hello_req.flags: CTL ops in this B-k build (WIRE-91) */
+#define PNOU_HELLO_F_CTL_LOADEXEC   0x0004
+#define PNOU_HELLO_F_CTL_COLD_RESET 0x0008
+#define PNOU_HELLO_F_CTL_MASK       0x000E
 
 #define PNOU_TYPE_REPLY       0x80        /* Bit 7 of type: reply */
 #define PNOU_FLAG_ERROR       0x0001      /* Reply has only ret and err */
@@ -42,6 +46,7 @@ enum pnou_type {
 	PNOU_CANCEL      = 0x05,
 	PNOU_LOG         = 0x06,
 	PNOU_CREDIT      = 0x07,
+	PNOU_CTL         = 0x08,
 	/* Socket RPC */
 	PNOU_SOCKET      = 0x10,
 	PNOU_BIND        = 0x11,
@@ -74,6 +79,15 @@ enum pnou_event_code {
 	PNOU_EV_HOST_SHUTDOWN = 3,
 	PNOU_EV_IP_CHANGED    = 4
 };
+
+/* CTL operations (DOC-10 section 10). */
+enum pnou_ctl_op {
+	PNOU_CTL_EXIT_VSH   = 1,
+	PNOU_CTL_LOADEXEC   = 2,
+	PNOU_CTL_COLD_RESET = 3
+};
+#define PNOU_CTL_PATH_MAX 128
+#define PNOU_BYE_CTL      1   /* BYE reason: the PSP restarts for CTL (WIRE-93) */
 
 /* LOG levels and sources (WIRE-71). */
 enum pnou_log_level  { PNOU_LOG_ERROR = 0, PNOU_LOG_WARN = 1, PNOU_LOG_INFO = 2, PNOU_LOG_DEBUG = 3 };
@@ -173,6 +187,12 @@ typedef struct pnou_log_hdr {
 	/* text follows, not NUL-terminated */
 } pnou_log_hdr;
 
+typedef struct pnou_ctl_req {
+	uint32_t op;    /* pnou_ctl_op */
+	uint32_t arg;   /* 0 */
+	char     path[PNOU_CTL_PATH_MAX];  /* LOADEXEC: NUL-terminated EBOOT path */
+} pnou_ctl_req;
+
 /* ---- Socket request payloads (DOC-10 section 5.4) ---------------------- */
 
 typedef struct pnou_socket_req   { int32_t domain, type, protocol; } pnou_socket_req;
@@ -226,6 +246,7 @@ PNOU_STATIC_ASSERT(sizeof(pnou_hello_rep) == 112, "pnou_hello_rep");
 PNOU_STATIC_ASSERT(sizeof(pnou_sendto_req) == 28, "pnou_sendto_req");
 PNOU_STATIC_ASSERT(sizeof(pnou_select_req) == 116, "pnou_select_req");
 PNOU_STATIC_ASSERT(sizeof(pnou_pollfd) == 8, "pnou_pollfd");
+PNOU_STATIC_ASSERT(sizeof(pnou_ctl_req) == 136, "pnou_ctl_req");
 
 #ifdef __cplusplus
 }

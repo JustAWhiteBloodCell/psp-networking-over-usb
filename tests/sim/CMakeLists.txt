@@ -6,7 +6,6 @@ set(PROTO ${CMAKE_CURRENT_SOURCE_DIR}/../../proto)
 add_library(psp_sim OBJECT
   psp_sim.c
   sim_backend.c
-  ${PSP}/link/main.c
   ${PSP}/link/backend_native.c
   ${PSP}/usbnet/core.c
   ${PSP}/usbnet/inet.c
@@ -19,14 +18,31 @@ add_library(psp_sim OBJECT
 target_include_directories(psp_sim PUBLIC include ${PSP}/include ${PROTO} ${PSP}/link ${PSP}/usbnet ${PSP}/tests/common)
 target_compile_definitions(psp_sim PUBLIC PNOU_SIM)
 target_compile_options(psp_sim PRIVATE -Wall -Wno-unused-function -Wno-format -fno-builtin-printf)
+
+# B-k main and CTL. Variants test the CTL defines (WIRE-90): full, exit-vsh only, none.
+function(pnou_sim_link name)
+  add_library(${name} OBJECT ${PSP}/link/main.c ${PSP}/link/ctl.c)
+  target_include_directories(${name} PUBLIC include ${PSP}/include ${PROTO} ${PSP}/link)
+  target_compile_definitions(${name} PUBLIC PNOU_SIM ${ARGN})
+  target_compile_options(${name} PRIVATE -Wall -Wno-unused-function -Wno-format -fno-builtin-printf)
+endfunction()
+pnou_sim_link(psp_sim_link)
+pnou_sim_link(psp_sim_link_exitonly PNOU_ENABLE_CTL_LOADEXEC=0 PNOU_ENABLE_CTL_COLD_RESET=0)
+pnou_sim_link(psp_sim_link_noctl PNOU_ENABLE_CTL=0)
+
 set_source_files_properties(${PSP}/link/main.c PROPERTIES COMPILE_DEFINITIONS "module_start=link_module_start;module_stop=link_module_stop")
 set_source_files_properties(${PSP}/usbnet/core.c PROPERTIES COMPILE_DEFINITIONS "module_start=usbnet_module_start;module_stop=usbnet_module_stop")
 
 file(GLOB CAP_DIRS LIST_DIRECTORIES true ${PSP}/tests/cap_*)
 foreach(dir ${CAP_DIRS})
   get_filename_component(cap ${dir} NAME)
-  add_executable(${cap}_sim ${dir}/main.c $<TARGET_OBJECTS:psp_sim>)
+  add_executable(${cap}_sim ${dir}/main.c $<TARGET_OBJECTS:psp_sim> $<TARGET_OBJECTS:psp_sim_link>)
   target_include_directories(${cap}_sim PRIVATE include ${PSP}/include ${PROTO} ${PSP}/tests/common)
   target_compile_definitions(${cap}_sim PRIVATE PNOU_SIM)
   target_link_libraries(${cap}_sim PRIVATE Threads::Threads)
+endforeach()
+
+foreach(v "" _exitonly _noctl)
+  add_executable(idle${v}_sim idle_main.c $<TARGET_OBJECTS:psp_sim> $<TARGET_OBJECTS:psp_sim_link${v}>)
+  target_link_libraries(idle${v}_sim PRIVATE Threads::Threads)
 endforeach()

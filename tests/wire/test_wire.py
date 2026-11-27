@@ -74,8 +74,11 @@ def tearDownModule():
 
 
 class Bridge:
-    def __init__(self, extra=()):
+    def __init__(self, extra=(), ctl=False):
         self.port = free_port()
+        self.ctl_port = free_port() if ctl else None
+        if ctl:
+            extra = list(extra) + ["--ctl-port", str(self.ctl_port)]
         self.log = tempfile.NamedTemporaryFile(prefix="pnou-host-", suffix=".log", delete=False)
         self.proc = subprocess.Popen([HOST_BIN, "--link", "tcp-listen:%d" % self.port, "--log", "debug"] + list(extra),
                                      stdout=self.log, stderr=self.log)
@@ -205,6 +208,116 @@ class CreditFlow(unittest.TestCase):
             c.close()
         finally:
             b.stop()
+
+
+class CtlClient:
+    """One connection to the bridge control port (DOC-40 8.1)."""
+
+    def __init__(self, port):
+        deadline = time.time() + 5
+        while True:
+            try:
+                self.sock = socket.create_connection((LOCAL, port), timeout=10)
+                break
+            except OSError:
+                if time.time() > deadline:
+                    raise
+                time.sleep(0.05)
+        self.buf = b""
+
+    def send(self, line):
+        self.sock.sendall((line + "\n").encode())
+
+    def line(self):
+        while b"\n" not in self.buf:
+            chunk = self.sock.recv(512)
+            if not chunk:
+                raise ConnectionError("control port closed")
+            self.buf += chunk
+        l, self.buf = self.buf.split(b"\n", 1)
+        return l.decode()
+
+    def cmd(self, line):
+        self.send(line)
+        return self.line()
+
+    def close(self):
+        self.sock.close()
+
+
+class Ctl(unittest.TestCase):
+    """DOC-10 section 10: restart commands from the control port to the PSP."""
+
+    def setUp(self):
+        self.bridge = Bridge(ctl=True)
+        self.c = self.bridge.client()
+        self.ctl = CtlClient(self.bridge.ctl_port)
+
+    def tearDown(self):
+        self.ctl.close()
+        self.c.close()
+        self.bridge.stop()
+
+    def test_status_without_session(self):  # HOST-71
+        self.assertRegex(self.ctl.cmd("status"), r"^ok session=0 id=[0-9a-f]{16} ctl=none$")
+        self.assertEqual(self.ctl.cmd("exit-vsh"), "error no session")
+
+    def test_status_shows_hello_ops(self):  # WIRE-91
+        self.c.hello(flags=W.HELLO_F_CTL_ALL | W.HELLO_F_CREDIT)
+        self.assertRegex(self.ctl.cmd("status"), r"^ok session=1 id=[0-9a-f]{16} ctl=exit-vsh,loadexec,cold-reset$")
+
+    def test_loadexec_round_trip(self):  # WIRE-93
+        self.c.hello(flags=W.HELLO_F_CTL_ALL)
+        self.ctl.send("loadexec ms0:/PSP/GAME/PSPLINK/EBOOT.PBP")
+        m = self.c.next_request()
+        self.assertEqual(m.type, W.CTL)
+        self.assertNotEqual(m.seq, 0)
+        op, arg, path = W.CTL_REQ.unpack(m.payload)
+        self.assertEqual((op, arg), (W.CTL_LOADEXEC, 0))
+        self.assertEqual(path.rstrip(b"\0"), b"ms0:/PSP/GAME/PSPLINK/EBOOT.PBP")
+        self.c.reply(W.CTL, m.seq, 0, W.ERR_KEEP)
+        self.assertEqual(self.ctl.line(), "ok")
+        self.c.send(W.BYE, struct.pack("<I", 1), seq=0)
+        self.assertRegex(self.ctl.cmd("status"), r"^ok session=0 ")
+
+    def test_op_not_in_hello_is_not_sent(self):  # WIRE-92
+        self.c.hello(flags=W.HELLO_F_CTL_EXIT_VSH)
+        self.assertEqual(self.ctl.cmd("cold-reset"), "error the PSP build does not have cold-reset")
+        self.assertIsNone(self.c.next_request(timeout=0.3))
+        self.ctl.send("exit-vsh")
+        m = self.c.next_request()
+        self.assertEqual(W.CTL_REQ.unpack(m.payload)[0], W.CTL_EXIT_VSH)
+
+    def test_psp_refuses(self):  # WIRE-94, WIRE-95
+        self.c.hello(flags=W.HELLO_F_CTL_ALL)
+        self.ctl.send("loadexec host0:/x.prx")
+        m = self.c.next_request()
+        self.c.reply(W.CTL, m.seq, -1, W.EINVAL)
+        self.assertRegex(self.ctl.line(), r"^error the PSP refused the request \(EINVAL")
+        self.ctl.send("cold-reset")
+        m = self.c.next_request()
+        self.c.reply(W.CTL, m.seq, -1, W.EOPNOTSUPP)
+        self.assertRegex(self.ctl.line(), r"^error the PSP does not support this operation")
+
+    def test_no_reply_is_timeout(self):  # HOST-72
+        self.c.hello(flags=W.HELLO_F_CTL_ALL)
+        t0 = time.time()
+        self.ctl.send("exit-vsh")
+        self.assertIsNotNone(self.c.next_request())
+        self.assertEqual(self.ctl.line(), "error timeout")
+        self.assertGreater(time.time() - t0, 2.5)
+
+    def test_session_end_fails_pending(self):
+        self.c.hello(flags=W.HELLO_F_CTL_ALL)
+        self.ctl.send("exit-vsh")
+        self.assertIsNotNone(self.c.next_request())
+        self.c.close()
+        self.assertRegex(self.ctl.line(), r"^error session closed")
+
+    def test_bad_commands(self):
+        self.assertRegex(self.ctl.cmd("reboot"), r"^error unknown command")
+        self.assertEqual(self.ctl.cmd("loadexec"), "error loadexec needs a path")
+        self.assertRegex(self.ctl.cmd("status"), r"^ok ")  # The connection stays usable.
 
 
 class NoSession(unittest.TestCase):

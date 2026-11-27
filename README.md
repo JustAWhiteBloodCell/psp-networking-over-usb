@@ -78,6 +78,18 @@ PSPLINK's `usbhostfs_pc` forwards async channel 5 to TCP port 10005 (DOC-65):
 ./build/host/psp-nou-host --link tcp:127.0.0.1:10005
 ```
 
+## Restart the PSP from the host
+
+Start the bridge with `--ctl-port 10010` (the harness does this). Then:
+
+```bash
+python3 tools/pnou_ctl.py loadexec ms0:/PSP/GAME/PSPLINK/EBOOT.PBP
+```
+
+The other commands are `status`, `exit-vsh` and `cold-reset`. Each one is in `usbnet_link.prx` only
+if its define is 1 (`PNOU_ENABLE_CTL_EXIT_VSH`, `_LOADEXEC`, `_COLD_RESET`). Build with `make -C psp
+CTL=0` for a release with no restart commands. See DOC-10 section 10.
+
 ## License
 
 The host bridge contains PPSSPP code (`host/third_party/ppsspp/`) and is GPL version 2 or later

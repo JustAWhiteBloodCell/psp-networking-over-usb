@@ -62,6 +62,7 @@ Each message starts with a header of 16 bytes.
 | 0x05 | CANCEL    | PSP to host | No    | u32 seq of the request to cancel              |
 | 0x06 | LOG       | PSP to host | No    | u32 level, u32 source, text (not NUL-terminated) |
 | 0x07 | CREDIT    | PSP to host | No    | u32 bytes: the PSP has read this many bytes more |
+| 0x08 | CTL       | Host to PSP | Yes   | section 10. Restart commands (development builds). |
 
 ### 4.2 Socket messages (RPC)
 
@@ -116,7 +117,7 @@ Request (PSP to host), 48 bytes:
 | 2      | 2    | max_version   | Highest version that B accepts.                  |
 | 4      | 4    | max_payload   | Largest payload that B can receive.              |
 | 8      | 6    | mac           | PSP WLAN MAC address (from sceWlanGetEtherAddr). |
-| 14     | 2    | flags         | Bit 0: credit flow control (WIRE-80).            |
+| 14     | 2    | flags         | Bit 0: credit flow control (WIRE-80). Bits 1 to 3: CTL operations that B accepts (WIRE-91). |
 | 16     | 4    | fw_version    | sceKernelDevkitVersion().                        |
 | 20     | 4    | psp_model     | sceKernelGetModel().                             |
 | 24     | 8    | boot_id       | Random value made at module start.               |
@@ -277,3 +278,39 @@ PSP (B)                                   Host (C)
   |        CONNECT|0x80 seq=3 ret=0 err=0    |  socket writable, SO_ERROR = 0
   |<-----------------------------------------|
 ```
+
+## 10. Restart commands (CTL)
+
+The host can tell the PSP to restart. This is necessary in NATIVE mode, where
+PSPLINK and `pspsh reset` are not available (DOC-65 section 7). CTL also
+operates in PSPLINK mode and on the TCP test link.
+
+Request (host to PSP), 136 bytes (`pnou_ctl_req`):
+
+| Offset | Size | Name | Description                                                    |
+|--------|------|------|----------------------------------------------------------------|
+| 0      | 4    | op   | 1 EXIT_VSH, 2 LOADEXEC, 3 COLD_RESET.                         |
+| 4      | 4    | arg  | 0. Reserved.                                                   |
+| 8      | 128  | path | LOADEXEC only: the EBOOT path, NUL-terminated. Else all 0.     |
+
+Reply: `ret`, `err` (section 5.2). ret 0: B accepted the operation and does it
+after the reply. ret -1: B did not accept it (`err` EOPNOTSUPP or EINVAL).
+
+| Op | Name       | Function on the PSP                                    | HELLO flag | Define in B-k                |
+|----|------------|--------------------------------------------------------|------------|------------------------------|
+| 1  | EXIT_VSH   | `sctrlKernelExitVSH(NULL)`. Stops the game. Shows the XMB. | 0x0002 | `PNOU_ENABLE_CTL_EXIT_VSH`   |
+| 2  | LOADEXEC   | `sctrlKernelLoadExecVSHMs2(path)`. Starts an EBOOT, for example PSPLINK. | 0x0004 | `PNOU_ENABLE_CTL_LOADEXEC`   |
+| 3  | COLD_RESET | `scePowerRequestColdReset(0)`. Full reboot. The cIPL starts the CFW again. | 0x0008 | `PNOU_ENABLE_CTL_COLD_RESET` |
+
+| ID      | Requirement                                                                                          |
+|---------|------------------------------------------------------------------------------------------------------|
+| WIRE-90 | Each CTL operation must be in B-k only if its define is 1. `PNOU_ENABLE_CTL` sets the default of the three defines. Its default is 1. A release build must use `make CTL=0`. |
+| WIRE-91 | HELLO `flags` must have the bit of each operation that is in B-k, and no other CTL bit.               |
+| WIRE-92 | The host must not send a CTL operation that HELLO did not show. It must tell the operator that the PSP does not accept it. |
+| WIRE-93 | B-k must reply to CTL before it does the operation. Then it must send BYE (reason 1, PNOU_BYE_CTL). Then it must wait 100 ms. Then it must do the operation. |
+| WIRE-94 | For LOADEXEC, B-k must accept only a path that starts with `ms0:/` or `ef0:/`, ends with `.PBP` (any case), and has fewer than 128 bytes. Else it must reply EINVAL. |
+| WIRE-95 | B-k must reply EOPNOTSUPP to an unknown op, and to an op that its build does not contain.             |
+| WIRE-96 | The host must give the CTL commands only on its control port (`--ctl-port`, HOST-70). The port must listen on 127.0.0.1 only. |
+
+Note: CTL cannot recover a PSP that does not run B-k code (a kernel deadlock,
+or interrupts off). Then a power cycle is necessary (DEV-12).

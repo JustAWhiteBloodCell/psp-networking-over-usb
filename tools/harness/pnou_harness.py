@@ -9,6 +9,8 @@ Commands:
   run CAP... [options]       DOC-65 section 4.2 for each capability, then report
   watch CAP...               run again each time a source file changes
   reset                      pspsh reset, then wait for PSPLINK
+  reset --ctl [OP]           restart through the bridge control port (NATIVE mode, DEV-44).
+                             OP: loadexec (default; --path, default PSPLINK_EBOOT), exit-vsh, cold-reset
   gen-expected CAP...        run on the psp-wlan target and write tests/expected/<cap>.expected
 
 CAP is a test module name (cap_tcp) or "all". Use --dry-run to print the pspsh commands only.
@@ -35,6 +37,11 @@ CHANNEL = 5            # DEV-05
 PEER_BASE = 7000
 STEP_TIMEOUT = 15      # seconds for one pspsh command
 SOURCE_DIRS = ["psp", "host/src", "proto", "tools/peer"]
+CTL_PORT = 10010       # bridge control port (DOC-40 8.1)
+PSPLINK_EBOOT = "ms0:/PSP/GAME/PSPLINK/EBOOT.PBP"  # DEV-41
+
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import pnou_ctl  # noqa: E402
 
 # DOC-65 4.2 and DEV-10: unload from the top, load from the bottom.
 MODULE_ORDER = ["usbnet", "usbnet_shim", "usbnet_link"]  # B-u imports B-k; A loads B-u
@@ -106,8 +113,13 @@ class Psp:
         self.sh("reset", check=False, timeout=5)
         if self.dry_run:
             return
-        deadline = time.time() + 30
         time.sleep(3)
+        self.wait_psplink()
+
+    def wait_psplink(self, timeout=30):
+        """Waits until PSPLINK answers pspsh again (after a reset or a LoadExec)."""
+        log("waiting for PSPLINK")
+        deadline = time.time() + timeout
         while time.time() < deadline:
             try:
                 if "UID" in self.sh("modlist", check=False, timeout=5):
@@ -116,6 +128,71 @@ class Psp:
                 pass
             time.sleep(1)
         raise Fail("PSPLINK did not come back after reset")
+
+
+def ctl_reset(op, path, port=CTL_PORT, dry_run=False, wait=None):
+    """DEV-44: restart through the bridge control port. LOADEXEC falls back to COLD_RESET.
+
+    wait: what comes back after the restart.
+      psplink  PSPLINK (pspsh answers). Default for "loadexec PSPLINK_EBOOT".
+      session  a new HELLO from B-k. Default for loadexec of another EBOOT (a native test EBOOT).
+      none     do not wait. Default for exit-vsh and cold-reset: they end at the XMB.
+    """
+    if wait is None:
+        wait = ("psplink" if path == PSPLINK_EBOOT else "session") if op == "loadexec" else "none"
+    line = op + (" " + path if op == "loadexec" else "")
+    if dry_run:
+        print("ctl %s (then wait: %s)" % (line, wait))
+        return
+    try:
+        st = pnou_ctl.status(port)
+    except (OSError, RuntimeError) as e:
+        raise Fail("no bridge control port on %d: %s" % (port, e))
+    if not st["session"]:
+        raise Fail("no PSP session: CTL needs a running B-k. Do a power cycle (DEV-12)")
+    if op == "loadexec" and op not in st["ctl"] and "cold-reset" in st["ctl"]:
+        log("the PSP build has no loadexec: cold-reset (DEV-44)")
+        op, line = "cold-reset", "cold-reset"
+    log("ctl %s (DEV-44)" % line)
+    r = pnou_ctl.ctl(line, port)
+    if not r.startswith("ok") and op == "loadexec" and "cold-reset" in st["ctl"]:
+        log("loadexec failed (%s): cold-reset (DEV-44)" % r)
+        op, r = "cold-reset", pnou_ctl.ctl("cold-reset", port)
+    if not r.startswith("ok"):
+        raise Fail("ctl %s: %s" % (op, r))
+    if op == "cold-reset" and wait == "psplink":
+        wait = "none"  # A cold reset ends at the XMB (until a VSH plugin starts PSPLINK).
+
+    # WIRE-93: B-k sends BYE before it restarts. Wait for it, so that the old PSPLINK does not answer.
+    old = st["id"]
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        try:
+            if not pnou_ctl.status(port)["session"]:
+                break
+        except (OSError, RuntimeError):
+            break  # The bridge stopped with the link. That is also the end of the session.
+        time.sleep(0.2)
+    else:
+        raise Fail("the PSP accepted ctl %s but the session did not end" % op)
+
+    if wait == "psplink":
+        time.sleep(2)  # LoadExec takes about 1 s before USB goes down.
+        Psp(False, None).wait_psplink()
+    elif wait == "session":
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            try:
+                st = pnou_ctl.status(port)
+                if st["session"] and st["id"] != old:
+                    log("new session %s" % st["id"])
+                    return
+            except (OSError, RuntimeError):
+                pass
+            time.sleep(1)
+        raise Fail("no new session 30 s after ctl %s (DEV-42)" % op)
+    else:
+        log("the PSP is at the XMB. Start PSPLINK by hand.")
 
 
 def ensure_usbhostfs(dry_run):
@@ -193,7 +270,7 @@ class Host:
         if dry_run:
             print("%s --bind %s --base %d" % (PEER, peer_ip, PEER_BASE))
             if target == "psp-nou":
-                print("%s --link tcp:127.0.0.1:%d --log debug" % (HOST_BIN, BASE_PORT + CHANNEL))
+                print("%s --link tcp:127.0.0.1:%d --log debug --ctl-port %d" % (HOST_BIN, BASE_PORT + CHANNEL, CTL_PORT))
             return
         peer_log = open(os.path.join(run_dir, "peer.log"), "w")
         p = subprocess.Popen([sys.executable, PEER, "--bind", peer_ip, "--base", str(PEER_BASE)],
@@ -203,7 +280,7 @@ class Host:
         self.procs.append(p)
         if target == "psp-nou":
             host_log = open(os.path.join(run_dir, "host.log"), "w")
-            self.procs.append(subprocess.Popen([HOST_BIN, "--link", "tcp:127.0.0.1:%d" % (BASE_PORT + CHANNEL), "--log", "debug"],
+            self.procs.append(subprocess.Popen([HOST_BIN, "--link", "tcp:127.0.0.1:%d" % (BASE_PORT + CHANNEL), "--log", "debug", "--ctl-port", str(CTL_PORT)],
                                                stdout=host_log, stderr=host_log))
 
     def stop(self):
@@ -366,7 +443,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("up")
-    sub.add_parser("reset")
+    p = sub.add_parser("reset")
+    p.add_argument("--ctl", nargs="?", const="loadexec", choices=["loadexec", "exit-vsh", "cold-reset"],
+                   help="restart through the bridge control port, not pspsh (DEV-44)")
+    p.add_argument("--path", default=PSPLINK_EBOOT, help="EBOOT for --ctl loadexec")
+    p.add_argument("--ctl-port", type=int, default=CTL_PORT)
+    p.add_argument("--wait", choices=["psplink", "session", "none"],
+                   help="what to wait for after --ctl (default: from the op; see ctl_reset)")
+    p.add_argument("--dry-run", action="store_true")
     for name in ("run", "watch", "gen-expected"):
         p = sub.add_parser(name)
         p.add_argument("caps", nargs="+")
@@ -383,7 +467,10 @@ def main():
             ensure_usbhostfs(False)
             return 0
         if args.cmd == "reset":
-            Psp(False, None).reset()
+            if args.ctl:
+                ctl_reset(args.ctl, args.path, args.ctl_port, args.dry_run, args.wait)
+            else:
+                Psp(args.dry_run, None).reset()
             return 0
         if args.cmd == "watch":
             return cmd_watch(args)

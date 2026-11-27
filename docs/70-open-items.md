@@ -26,6 +26,7 @@
 | DEC-20 | The second and later redirected loads get an empty module (usbnet_stub.prx). | The utility module can load, start, stop and unload four modules. A needs no start, stop or unload hooks. | Return the B-u UID for each load, and count starts and stops with three more hooks. |
 | DEC-21 | B-u links no C library. `mini.c` has the few functions it needs. | newlib and the PSPSDK glue made B-u 169 KiB. Without them it is 23 KiB. Games need their user memory. | newlib. |
 | DEC-22 | Compile the PSP code also for the host (L2s, tests/sim).      | Most faults in B-k and B-u are found with no PSP, and with sanitizers.                  | Test the PSP code only on the PSP.                                                    |
+| DEC-23 | Restart commands (CTL) in B-k, each one in or out of the build by a define (DOC-10 section 10). | NATIVE mode has no `pspsh reset`. Three operations are sufficient: XMB, start an EBOOT, full reboot. A release build has none. | A run-time switch in `psp-nou.ini`. The code stays in the module, and a wrong ini enables it. |
 
 ## 2. Risks
 

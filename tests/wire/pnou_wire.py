@@ -17,6 +17,11 @@ ERR_KEEP = -1
 
 HELLO, PING, BYE, EVENT, CANCEL, LOG, CREDIT = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07
 HELLO_F_CREDIT = 0x0001
+CTL = 0x08
+HELLO_F_CTL_EXIT_VSH, HELLO_F_CTL_LOADEXEC, HELLO_F_CTL_COLD_RESET = 0x0002, 0x0004, 0x0008
+HELLO_F_CTL_ALL = 0x000E
+CTL_EXIT_VSH, CTL_LOADEXEC, CTL_COLD_RESET = 1, 2, 3
+CTL_REQ = struct.Struct("<II128s")
 PSPLINK_WINDOW = 3072
 (SOCKET, BIND, LISTEN, ACCEPT, CONNECT, SENDTO, RECVFROM, SENDMSG, RECVMSG, SETSOCKOPT,
  GETSOCKOPT, GETNAME, SHUTDOWN, CLOSE, ABORT, POLL, SELECT, INET_TERM, CBSTAT) = range(0x10, 0x23)
@@ -166,6 +171,21 @@ class WireClient:
             "version": f[0], "max_payload": f[2], "session_id": f[3], "ip": socket.inet_ntoa(struct.pack("<I", f[4])),
             "ssid": f[11].split(b"\0")[0].decode(),
         }
+
+    def reply(self, type_, seq, ret, err):
+        """Sends a reply as B-k does (WIRE-43 for an error)."""
+        flags = FLAG_ERROR if ret < 0 else 0
+        payload = struct.pack("<ii", ret, err)
+        self.sock.sendall(HDR.pack(MAGIC, VERSION, type_ | REPLY, flags, seq, len(payload)) + payload)
+
+    def next_request(self, timeout=5.0):
+        """The next message from the host that is not a reply (for example CTL)."""
+        deadline = time.time() + timeout
+        while True:
+            m = self._read_one(max(0.0, deadline - time.time()))
+            if m is None or not m.type & REPLY:
+                return m
+            self.pending[m.seq] = m
 
     # ---- sockets ----
     def socket(self, type_=SOCK_STREAM, proto=0, domain=AF_INET):

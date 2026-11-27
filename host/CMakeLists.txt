@@ -13,6 +13,7 @@ target_include_directories(ppsspp_inet PUBLIC third_party/ppsspp_shim third_part
 
 add_library(pnou_core STATIC
   src/bridge.cpp
+  src/ctl_server.cpp
   src/link_tcp.cpp
   src/log.cpp
   src/netinfo.cpp

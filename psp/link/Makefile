@@ -1,8 +1,13 @@
 TARGET = usbnet_link
-OBJS = main.o backend_psplink.o backend_native.o
+OBJS = main.o ctl.o backend_psplink.o backend_native.o
 
 INCDIR = ../include ../../proto
 CFLAGS = -Os -G0 -Wall -Werror -fno-pic -std=gnu99
+
+# Restart commands (DOC-10 section 10, WIRE-90). CTL=0 for a release build: no restart code.
+# One op at a time: make CTL_FLAGS="-DPNOU_ENABLE_CTL_COLD_RESET=0"
+CTL ?= 1
+CFLAGS += -DPNOU_ENABLE_CTL=$(CTL) $(CTL_FLAGS)
 ASFLAGS = $(CFLAGS)
 
 BUILD_PRX = 1

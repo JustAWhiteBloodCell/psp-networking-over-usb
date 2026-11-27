@@ -135,6 +135,7 @@ commands. It starts and stops the host processes.
 | `pnou-harness run <cap...> [options]`    | Do the loop in section 4.2 for each capability. Report the results.|
 | `pnou-harness watch <cap...>`            | Do `run` again each time a source file changes.                    |
 | `pnou-harness reset`                     | Do `pspsh -e reset`. Wait for the PSPLINK connection.              |
+| `pnou-harness reset --ctl [OP]`          | Send CTL through the bridge control port (DEV-44, DEV-46). OP: `loadexec` (default), `exit-vsh`, `cold-reset`. `--wait psplink|session|none`. |
 | `pnou-harness gen-expected <cap...>`     | Run with target `psp-wlan`. Write the expected files.              |
 | `pnou-harness native <cap...>`           | Do the native loop in section 7.                                   |
 
@@ -185,6 +186,9 @@ Do the procedure that follows (the harness does it with `pnou-harness native`):
 | DEV-41  | The test EBOOT must read the PSPLINK EBOOT path from its own ini. It must start PSPLINK at the end. |
 | DEV-42  | If no HELLO arrives in 20 s, the harness must stop. It must tell the operator to start PSPLINK by hand. |
 | DEV-43  | The `game.txt` entry for A must apply to the PNOUTEST EBOOT only. It must not apply to other games. |
+| DEV-44  | In NATIVE mode, `pnou-harness reset` must send CTL LOADEXEC with the PSPLINK EBOOT path through the bridge control port (DOC-10 section 10). If the PSP does not accept LOADEXEC, it must send COLD_RESET. |
+| DEV-45  | If a native step does not complete in its time limit, the harness must do DEV-44. DEV-12 applies. |
+| DEV-46  | After CTL, the harness must wait for BYE (WIRE-93). Then it must wait for what comes back: PSPLINK (pspsh answers) after LOADEXEC of the PSPLINK EBOOT, a new HELLO after LOADEXEC of another EBOOT, nothing after EXIT_VSH or COLD_RESET (they end at the XMB). `--wait` changes this. |
 
 Warning: The native loop writes to the PSP storage. Make a backup of the storage
 before the first native run. DEV-40 limits the folders that the harness can change.

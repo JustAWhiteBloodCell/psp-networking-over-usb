@@ -15,6 +15,7 @@
 #include <systemctrl.h>
 
 #include "backend.h"
+#include "ctl.h"
 #include "pnou_proto.h"
 #include "usbnet_link.h"
 
@@ -152,6 +153,37 @@ static void on_hello_reply(const pnou_hdr *h, const u8 *p) {
 	log_text(PNOU_LOG_INFO, "usbnet_link: session started");
 }
 
+/* DOC-10 section 10: reply, BYE, wait, then restart (WIRE-93). */
+static void on_ctl(const pnou_hdr *h, const u8 *p) {
+	pnou_ctl_req q;
+	memset(&q, 0, sizeof(q));
+	pnou_reply rep = { 0, PNOU_ERR_KEEP };
+	if (h->seq == 0 || h->length < sizeof(q)) {
+		rep.ret = -1;
+		rep.err = PNOU_EINVAL;
+	} else {
+		memcpy(&q, p, sizeof(q));
+		q.path[sizeof(q.path) - 1] = 0;
+		const int err = pnou_ctl_check(&q);
+		if (err) {
+			rep.ret = -1;
+			rep.err = err;
+		}
+	}
+	if (h->seq) {
+		send_msg(PNOU_CTL | PNOU_TYPE_REPLY, h->seq, &rep, sizeof(rep), NULL, 0);
+	}
+	if (rep.ret < 0) {
+		return;
+	}
+	const u32 reason = PNOU_BYE_CTL;
+	send_msg(PNOU_BYE, 0, &reason, 4, NULL, 0);
+	sceKernelDelayThread(100000);
+	link_lost("CTL");
+	pnou_ctl_do(&q);  /* Returns only on failure. The host sees no new HELLO. */
+	log_text(PNOU_LOG_ERROR, "usbnet_link: CTL operation failed");
+}
+
 static void on_message(const pnou_hdr *h, const u8 *p) {
 	g_pingsUnanswered = 0;  /* Any message shows that the host is alive. */
 	if (h->type & PNOU_TYPE_REPLY) {
@@ -196,6 +228,9 @@ static void on_message(const pnou_hdr *h, const u8 *p) {
 		}
 		break;
 	}
+	case PNOU_CTL:
+		on_ctl(h, p);
+		break;
 	default:
 		break;
 	}
@@ -256,7 +291,7 @@ static void send_hello(void) {
 	r.max_version = PNOU_VERSION;
 	r.max_payload = g_be->max_payload;
 	sceWlanGetEtherAddr(r.mac);  /* SHIM-05: from idstorage, not the radio */
-	r.flags = g_be->use_credit ? PNOU_HELLO_F_CREDIT : 0;
+	r.flags = (g_be->use_credit ? PNOU_HELLO_F_CREDIT : 0) | pnou_ctl_hello_flags();  /* WIRE-91 */
 	r.fw_version = sceKernelDevkitVersion();
 	r.psp_model = sceKernelGetModel();
 	r.boot_id = ((u64)sctrlKernelRand() << 32) | sctrlKernelRand();

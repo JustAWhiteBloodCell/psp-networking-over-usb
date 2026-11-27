@@ -175,6 +175,24 @@ not use sceNetResolver. C does not change these queries in version 1. See Q-10.
 | `--hosts <file>`      | none            | Extra name-to-address table.                                 |
 | `--bind <a.b.c.d>`    | any             | Host address for all outgoing sockets.                       |
 | `--log <level>`       | info            | error, warn, info, debug, trace (trace logs each message).   |
+| `--ctl-port <n>`      | off             | Control port on 127.0.0.1 for the restart commands (HOST-70). |
+
+### 8.1 Control port
+
+The control port takes one command on each line. It gives one line for each command.
+
+| Command           | Reply                                                                     |
+|-------------------|---------------------------------------------------------------------------|
+| `status`          | `ok session=<0 or 1> id=<session_id hex> ctl=<ops>`. ops: comma list, or `none`. |
+| `exit-vsh`        | `ok` when the PSP accepts. Else `error <text>`.                           |
+| `loadexec <path>` | Same.                                                                     |
+| `cold-reset`      | Same.                                                                     |
+
+| ID      | Requirement                                                                                      |
+|---------|--------------------------------------------------------------------------------------------------|
+| HOST-70 | The control port must listen on 127.0.0.1 only (WIRE-96).                                        |
+| HOST-71 | A CTL command must fail with `error` if there is no session, or if HELLO did not show the op (WIRE-92). |
+| HOST-72 | If the PSP does not reply to CTL in 3 s, the command must fail with `error timeout`.             |
 
 ## 9. Address rules
 

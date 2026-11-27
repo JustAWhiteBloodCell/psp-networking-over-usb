@@ -10,6 +10,7 @@
 #include <poll.h>
 
 #include "bridge.h"
+#include "ctl_server.h"
 #include "link.h"
 #include "log.h"
 #include "netinfo.h"
@@ -30,13 +31,16 @@ static void usage() {
 		"  --ssid <text>      fake SSID (default psp-nou)\n"
 		"  --hosts <file>     extra name-to-address table for the resolver\n"
 		"  --max-payload <n>  largest payload this host accepts (4096..65536)\n"
-		"  --log <level>      error, warn, info, debug, trace (default info)\n");
+		"  --log <level>      error, warn, info, debug, trace (default info)\n"
+		"  --ctl-port <n>     control port on 127.0.0.1 for restart commands (DOC-40 8.1).\n"
+		"                     0 = any free port (printed in the log). Default: off\n");
 }
 
 int main(int argc, char **argv) {
 	std::string linkSpec = "tcp:127.0.0.1:10005";
 	std::string hostsFile;
 	BridgeConfig config;
+	long ctlPort = -1;
 	for (int i = 1; i < argc; i++) {
 		const std::string a = argv[i];
 		auto value = [&]() -> std::string {
@@ -66,6 +70,9 @@ int main(int argc, char **argv) {
 			LogLevel lvl;
 			if (!log_parse_level(value().c_str(), &lvl)) { fprintf(stderr, "bad --log\n"); return 2; }
 			log_set_level(lvl);
+		} else if (a == "--ctl-port") {
+			ctlPort = strtol(value().c_str(), nullptr, 10);
+			if (ctlPort < 0 || ctlPort > 65535) { fprintf(stderr, "bad --ctl-port\n"); return 2; }
 		} else if (a == "-h" || a == "--help") {
 			usage();
 			return 0;
@@ -92,6 +99,11 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 	Bridge bridge(link.get(), &resolver, config);
+	CtlServer ctl(&bridge);
+	if (ctlPort >= 0 && !ctl.listen((uint16_t)ctlPort, &error)) {
+		fprintf(stderr, "psp-nou-host: %s\n", error.c_str());
+		return 1;
+	}
 
 	bool linkWentDown = false;
 	link->onUp = [&] { bridge.onLinkUp(); };
@@ -107,6 +119,8 @@ int main(int argc, char **argv) {
 		}
 		const size_t resolverIdx = fds.size();
 		fds.push_back({ resolver.wakeFd(), POLLIN, 0 });
+		const size_t ctlFirst = ctl.addPollFds(&fds);
+		const size_t ctlCount = fds.size() - ctlFirst;
 		const size_t first = bridge.addPollFds(&fds);
 
 		int timeoutMs = -1;
@@ -130,6 +144,7 @@ int main(int argc, char **argv) {
 			if (fds[resolverIdx].revents) {
 				bridge.onResolverReady();
 			}
+			ctl.afterPoll(fds, ctlFirst, ctlCount);
 			bridge.afterPoll(fds, first);
 		}
 		bridge.processDeadlines();

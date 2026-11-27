@@ -79,7 +79,23 @@ int sceWlanGetEtherAddr(u8 *etherAddr);
 static inline unsigned int pspSdkSetK1(unsigned int k1) { (void)k1; return 0; }
 u32 sctrlKernelRand(void);
 int sctrlGetInitPARAM(const char *paramName, u16 *paramType, u32 *paramLength, void *paramBuffer);
-u32 sctrlHENFindFunction(const char *mod_name, const char *library, u32 nid);
+uintptr_t sctrlHENFindFunction(const char *mod_name, const char *library, u32 nid);  /* u32 on the PSP */
+
+/* CTL (DOC-10 section 10): the simulation writes "sim: ctl <op> [path]" to stderr and exits with
+ * status 70 + op. tests/wire/test_sim.py checks both. */
+struct SceKernelLoadExecVSHParam {
+	SceSize size;
+	SceSize args;
+	void *argp;
+	const char *key;
+	u32 vshmain_args_size;
+	void *vshmain_args;
+	char *configfile;
+	u32 unk4;
+	u32 unk5;
+};
+int sctrlKernelExitVSH(struct SceKernelLoadExecVSHParam *param);
+int sctrlKernelLoadExecVSHMs2(const char *file, struct SceKernelLoadExecVSHParam *param);
 
 /* Utility calls the test library uses. */
 #define PSP_NET_MODULE_COMMON 1

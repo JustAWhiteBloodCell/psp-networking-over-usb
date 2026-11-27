@@ -226,7 +226,27 @@ int sceWlanGetEtherAddr(u8 *mac) {
 
 u32 sctrlKernelRand(void) { return (u32)rand(); }
 int sctrlGetInitPARAM(const char *n, u16 *t, u32 *l, void *b) { return -1; }
-u32 sctrlHENFindFunction(const char *m, const char *l, u32 nid) { return 0; }
+static int sim_cold_reset(int code) {
+	fprintf(stderr, "sim: ctl cold-reset\n");
+	_exit(70 + 3);
+}
+
+uintptr_t sctrlHENFindFunction(const char *m, const char *l, u32 nid) {
+	if (strcmp(m, "scePower_Service") == 0 && strcmp(l, "scePower") == 0 && nid == 0x0442D852u) {
+		return (uintptr_t)sim_cold_reset;
+	}
+	return 0;
+}
+
+int sctrlKernelExitVSH(struct SceKernelLoadExecVSHParam *param) {
+	fprintf(stderr, "sim: ctl exit-vsh\n");
+	_exit(70 + 1);
+}
+
+int sctrlKernelLoadExecVSHMs2(const char *file, struct SceKernelLoadExecVSHParam *param) {
+	fprintf(stderr, "sim: ctl loadexec %s argp=%s key=%s\n", file, (const char *)param->argp, param->key);
+	_exit(70 + 2);
+}
 int sceUtilityLoadNetModule(int module) { return 0; }
 int sceUtilityUnloadNetModule(int module) { return 0; }
 

@@ -2,7 +2,9 @@
 #   make          build everything
 #   make stage    copy the .prx files to ../build/ (served as host0:/ by usbhostfs_pc, DOC-65)
 #   make clean
+#   make CTL=0    release build: B-k has no restart commands (DOC-10 section 10)
 MODULES = link usbnet shim
+CTL ?= 1
 TESTS = $(wildcard tests/cap_*)
 STAGE = ../build
 
@@ -11,7 +13,7 @@ STAGE = ../build
 all: $(MODULES) $(TESTS)
 
 link:
-	$(MAKE) -C link
+	$(MAKE) -C link CTL=$(CTL) CTL_FLAGS="$(CTL_FLAGS)"
 
 usbnet: link
 	$(MAKE) -C usbnet
