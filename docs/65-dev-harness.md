@@ -175,7 +175,7 @@ Do the procedure that follows (the harness does it with `pnou-harness native`):
 2. Copy the test EBOOT to `<root>/PSP/GAME/PNOUTEST/`.
 3. Copy an ini with `link=native` and `log=wire`.
 4. Start the test EBOOT with `pspsh -e "modexec <root>/PSP/GAME/PNOUTEST/EBOOT.PBP"`.
-5. PSPLINK stops. The CFW loads Component A from `game.txt` (PNOUTEST only).
+5. PSPLINK stops. The CFW loads Component A from `game.txt` (DEV-43).
 6. Component C (libusb mode) receives HELLO. It writes the LOG messages to the run log.
 7. The test EBOOT runs all selected tests. It sends the results as LOG messages.
 8. At the end, the test EBOOT starts PSPLINK again with LoadExec.
@@ -183,10 +183,10 @@ Do the procedure that follows (the harness does it with `pnou-harness native`):
 
 | ID      | Requirement                                                                                     |
 |---------|-------------------------------------------------------------------------------------------------|
-| DEV-40  | `pnou_cp.prx` must copy one file from a source path to a destination path. It must write only in `<root>/seplugins/psp-nou/`, `<root>/PSP/GAME/PNOUTEST/`, `<root>/PSP/GAME/PNOURUN/`, `<root>/seplugins/psp-nou.ini` `<root>/seplugins/game.txt` (to add A, SHIM-02, without a card swap), and `.cso` or `.iso` files directly in `<root>/ISO/` (`pnou-harness iso-copy`). It writes `host0:/__cp_progress.txt` each 16 MiB. It writes `<dst>.new`, checks the size, then renames it. The result is in `host0:/__cp_result.txt`. |
+| DEV-40  | `pnou_cp.prx` must copy one file from a source path to a destination path. It must write only in `<root>/seplugins/psp-nou/`, `<root>/PSP/GAME/PNOUTEST/`, `<root>/PSP/GAME/PNOURUN/`, `<root>/seplugins/psp-nou.ini`, `<root>/seplugins/game.txt` (to add A, SHIM-02, without a card swap), and `.cso` or `.iso` files directly in `<root>/ISO/` (`pnou-harness iso-copy`). It writes `host0:/__cp_progress.txt` each 16 MiB. It writes `<dst>.new`, checks the size, then renames it. The result is in `host0:/__cp_result.txt`. |
 | DEV-41  | The test EBOOT must read the PSPLINK EBOOT path from its own ini. It must start PSPLINK at the end. |
 | DEV-42  | If no HELLO arrives in 20 s, the harness must stop. It must tell the operator to start PSPLINK by hand. |
-| DEV-43  | The `game.txt` entry for A must apply to the PNOUTEST EBOOT only. It must not apply to other games. |
+| DEV-43  | For native loop tests, A can have a `game.txt` entry. On PRO, the entry applies to each game, not to the PNOUTEST EBOOT only. To stop A, set the entry to 0, or set `enable=0` in `psp-nou.ini` (SHIM-10). Changed 2026-11-28: the first text permitted PNOUTEST only (Q-14). |
 | DEV-44  | In NATIVE mode, `pnou-harness reset` must send CTL LOADEXEC with the PSPLINK EBOOT path through the bridge control port (DOC-10 section 10). If the PSP does not accept LOADEXEC, it must send COLD_RESET. |
 | DEV-45  | If a native step does not complete in its time limit, the harness must do DEV-44. DEV-12 applies. |
 | DEV-46  | After CTL, the harness must wait for BYE (WIRE-93). Then it must wait for what comes back: PSPLINK (pspsh answers) after LOADEXEC of the PSPLINK EBOOT, a new HELLO after LOADEXEC of another EBOOT, nothing after EXIT_VSH or COLD_RESET (they end at the XMB). `--wait` changes this. |
