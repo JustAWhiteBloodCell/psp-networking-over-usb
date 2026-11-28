@@ -1,5 +1,5 @@
 TARGET = usbnet_link
-OBJS = main.o ctl.o backend_psplink.o backend_native.o
+OBJS = main.o ctl.o backend_psplink.o backend_native.o backend_agent.o
 
 INCDIR = ../include ../../proto
 CFLAGS = -Os -G0 -Wall -Werror -fno-pic -std=gnu99

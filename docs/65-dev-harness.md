@@ -46,7 +46,7 @@ PSPLINK and NATIVE cannot run at the same time. Both own the USB port (RISK-02).
 | ID      | Requirement                                                                                                |
 |---------|------------------------------------------------------------------------------------------------------------|
 | DEV-01  | B1 must have two backends behind one interface: `open`, `send`, `on_receive`, `close`.                      |
-| DEV-02  | B must select the backend from `link=` in `psp-nou.ini`. Values: `native` (default), `psplink`.            |
+| DEV-02  | B must select the backend from `link=` in `psp-nou.ini`. Values: `native` (default), `psplink`, `agent` (DEV-51). |
 | DEV-03  | In PSPLINK mode, B must import `usbAsyncRegister`, `usbAsyncWrite`, `usbAsyncRead` from library USBHostFS. |
 | DEV-04  | In PSPLINK mode, B must import USBHostFS as a weak import. B must load without PSPLINK in NATIVE mode.      |
 | DEV-05  | In PSPLINK mode, B must use channel 5. Channel 4 is free for other tools.                                  |

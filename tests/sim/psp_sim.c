@@ -374,10 +374,26 @@ static int sim_cold_reset(int code) {
 	_exit(70 + 3);
 }
 
+#ifdef PNOU_SIM_VIA_AGENT
+#include "pnou_agent_lib.h"
+#endif
+
 uintptr_t sctrlHENFindFunction(const char *m, const char *l, u32 nid) {
 	if (strcmp(m, "scePower_Service") == 0 && strcmp(l, "scePower") == 0 && nid == 0x0442D852u) {
 		return (uintptr_t)sim_cold_reset;
 	}
+#ifdef PNOU_SIM_VIA_AGENT
+	/* The dev agent runs in this process (DEV-51). */
+	if (strcmp(m, PNOU_AGENT_MODULE) == 0 && strcmp(l, PNOU_AGENT_LIBRARY) == 0) {
+		switch (nid) {
+		case NID_pnouAgentChanOpen: return (uintptr_t)pnouAgentChanOpen;
+		case NID_pnouAgentChanClose: return (uintptr_t)pnouAgentChanClose;
+		case NID_pnouAgentChanRead: return (uintptr_t)pnouAgentChanRead;
+		case NID_pnouAgentChanWrite: return (uintptr_t)pnouAgentChanWrite;
+		default: return 0;
+		}
+	}
+#endif
 	return 0;
 }
 
@@ -399,6 +415,36 @@ int sceUtilityUnloadNetModule(int module) { return 0; }
 int link_module_start(SceSize args, void *argp);
 int usbnet_module_start(SceSize args, void *argp);
 
+#ifdef PNOU_SIM_VIA_AGENT
+/* DEV-51: the dev agent first (as the CFW loads it at boot), then B-k with link=agent. The agent
+ * link is $PNOU_AGENT_SIM_PORT (pnou-agentd --link tcp-listen). host0: is the agent driver. */
+int agent_module_start(SceSize args, void *argp);
+int agent_session_up(void);
+
+__attribute__((constructor)) void sim_start_modules(void) {
+	if (agent_module_start(0, NULL) != 0) {
+		fprintf(stderr, "sim: pnou_agent did not start\n");
+		return;
+	}
+	for (int i = 0; i < 100 && !agent_session_up(); i++) usleep(50000);
+	if (!agent_session_up()) {
+		fprintf(stderr, "sim: no agent session after 5 s\n");
+		return;
+	}
+	static char arg[] = "host0:/psp/usbnet_link.prx\0link=agent";
+	if (link_module_start(sizeof(arg), arg) != 0) {
+		fprintf(stderr, "sim: usbnet_link did not start (no agent channel)\n");
+		return;
+	}
+	usbnet_module_start(0, NULL);
+	pnou_link_info info;
+	for (int i = 0; i < 100; i++) {
+		if (pnouLinkGetInfo(&info) == 0 && info.session_up) return;
+		usleep(50000);
+	}
+	fprintf(stderr, "sim: no psp-nou session after 5 s\n");
+}
+#else
 __attribute__((constructor)) void sim_start_modules(void) {
 	static char arg[] = "link=psplink";
 	if (link_module_start(sizeof(arg), arg) != 0) {
@@ -414,4 +460,5 @@ __attribute__((constructor)) void sim_start_modules(void) {
 	}
 	fprintf(stderr, "sim: no session after 3 s\n");
 }
+#endif  /* PNOU_SIM_VIA_AGENT */
 #endif

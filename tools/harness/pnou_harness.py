@@ -356,12 +356,14 @@ def compare(cap, output):
 class Host:
     """psp-nou-host and pnou-peer for one run (DEV-31 logs)."""
 
-    def __init__(self, run_dir, peer_ip, target, dry_run):
+    def __init__(self, run_dir, peer_ip, target, dry_run, via="psplink"):
         self.procs = []
+        # Channel 5 of usbhostfs_pc (DEV-05), or of pnou-agentd (DEV-51, AGT-51).
+        chan_port = (AGENT_PORT if via == "agent" else BASE_PORT) + CHANNEL
         if dry_run:
             print("%s --bind %s --base %d" % (PEER, peer_ip, PEER_BASE))
             if target == "psp-nou":
-                print("%s --link tcp:127.0.0.1:%d --log debug --ctl-port %d" % (HOST_BIN, BASE_PORT + CHANNEL, CTL_PORT))
+                print("%s --link tcp:127.0.0.1:%d --log debug --ctl-port %d" % (HOST_BIN, chan_port, CTL_PORT))
             return
         peer_log = open(os.path.join(run_dir, "peer.log"), "w")
         p = subprocess.Popen([sys.executable, PEER, "--bind", peer_ip, "--base", str(PEER_BASE)],
@@ -371,7 +373,7 @@ class Host:
         self.procs.append(p)
         if target == "psp-nou":
             host_log = open(os.path.join(run_dir, "host.log"), "w")
-            self.procs.append(subprocess.Popen([HOST_BIN, "--link", "tcp:127.0.0.1:%d" % (BASE_PORT + CHANNEL), "--log", "debug", "--ctl-port", str(CTL_PORT)],
+            self.procs.append(subprocess.Popen([HOST_BIN, "--link", "tcp:127.0.0.1:%d" % chan_port, "--log", "debug", "--ctl-port", str(CTL_PORT)],
                                                stdout=host_log, stderr=host_log))
 
     def stop(self):
@@ -409,11 +411,7 @@ def load_stack(psp, target, shim):
         psp.unload(m)  # DEV-10: from the top
     if target != "psp-nou":
         return
-    if psp.via == "agent":
-        # DEV-51 needs the agent channels (DOC-66 phase 3).
-        raise Fail("--via agent with --target psp-nou needs the agent channels (DOC-66 phase 3). "
-                   "Use --target psp-wlan, or --via psplink")
-    psp.load("host0:/psp/usbnet_link.prx", "link=psplink")
+    psp.load("host0:/psp/usbnet_link.prx", "link=agent" if psp.via == "agent" else "link=psplink")  # DEV-51
     if shim:
         # Component A loads usbnet.prx when the test module loads the network (SHIM-06).
         psp.load("host0:/psp/usbnet_shim.prx", SHIM_ARGS)
@@ -443,7 +441,7 @@ def cmd_run(args, gen_expected=False):
     if not args.dry_run:
         write_config(target, peer_ip, args.shim)
     psp = Psp(args.dry_run, run_dir, args.via)
-    host = Host(run_dir, peer_ip, target, args.dry_run)
+    host = Host(run_dir, peer_ip, target, args.dry_run, args.via)
     results = {}
     resets = 0
     try:

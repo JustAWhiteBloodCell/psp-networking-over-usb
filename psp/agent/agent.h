@@ -38,6 +38,15 @@ int agent_cmd_post(const pnou_hdr *h, const u8 *payload);
 /* The PNOU_HELLO_F_CTL_* bits of the A_RESET ops in this build (AGT-41). */
 u32 agent_cmd_reset_flags(void);
 
+/* chan.c: channels (section 8). CHAN_RING is the receive buffer of each open channel. */
+#define CHAN_RING 8192
+int agent_chan_init(void);
+void agent_chan_exit(void);
+/* At each new session: empty rings, new host credit (the A_HELLO reply chan_window). */
+void agent_chan_session(u32 hostWindow);
+void agent_chan_data(const u8 *payload, u32 length);
+void agent_chan_credit(const u8 *payload, u32 length);
+
 /* io.c: the host0: driver (section 5). */
 int agent_io_init(void);
 void agent_io_exit(void);

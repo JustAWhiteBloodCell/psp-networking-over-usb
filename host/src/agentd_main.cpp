@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "agent_channels.h"
 #include "agent_commands.h"
 #include "agent_server.h"
 #include "link.h"
@@ -25,7 +26,7 @@ static void usage() {
 		"  --root <dir>       the folder that the PSP sees as host0:/ (default: .)\n"
 		"  --pid <hex>        USB PID for --link usb (default %04x)\n"
 		"  --device <b>:<a>   USB bus and address for --link usb (default: first found)\n"
-		"  --base <port>      command port on 127.0.0.1 (default %d; 0 = any free port)\n"
+		"  --base <port>      command port on 127.0.0.1 (default %d). Channel N is <port> + N.\n"
 		"  --log <level>      error, warn, info, debug, trace (default info)\n", PNOU_AGENT_PID, PNOU_AGENT_BASE_PORT);
 }
 
@@ -76,6 +77,15 @@ int main(int argc, char **argv) {
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
 	signal(SIGPIPE, SIG_IGN);
+	// SIGINT and SIGTERM come only inside ppoll(): a signal between the g_stop check and the wait
+	// would otherwise be lost, and the wait could have no time limit.
+	sigset_t stopSignals, waitMask;
+	sigemptyset(&stopSignals);
+	sigaddset(&stopSignals, SIGINT);
+	sigaddset(&stopSignals, SIGTERM);
+	sigprocmask(SIG_BLOCK, &stopSignals, &waitMask);
+	sigdelset(&waitMask, SIGINT);
+	sigdelset(&waitMask, SIGTERM);
 
 	std::string error;
 	std::unique_ptr<Link> link = make_link(linkSpec, usb, &error);
@@ -86,7 +96,8 @@ int main(int argc, char **argv) {
 	link->setMaxPayload(PNOU_NATIVE_PAYLOAD);
 	AgentServer server(link.get(), root);
 	AgentCommands commands(&server);
-	if (!commands.listen((uint16_t)base, &error)) {
+	AgentChannels channels(&server);
+	if (!commands.listen((uint16_t)base, &error) || !channels.listen((uint16_t)base, &error)) {
 		fprintf(stderr, "pnou-agentd: %s\n", error.c_str());
 		return 1;
 	}
@@ -101,10 +112,13 @@ int main(int argc, char **argv) {
 		fds.push_back({ link->pollFd(), link->pollEvents(), 0 });  // fd -1 is ignored by poll
 		const size_t cmdFirst = commands.addPollFds(&fds);
 		const size_t cmdCount = fds.size() - cmdFirst;
+		const size_t chFirst = channels.addPollFds(&fds);
+		const size_t chCount = fds.size() - chFirst;
 		int timeoutMs = tickMs;
 		const int dl = server.msUntilDeadline();
 		if (dl >= 0 && (timeoutMs < 0 || dl < timeoutMs)) timeoutMs = dl;
-		const int n = poll(fds.data(), fds.size(), timeoutMs);
+		timespec ts{ timeoutMs / 1000, (long)(timeoutMs % 1000) * 1000000L };
+		const int n = ppoll(fds.data(), fds.size(), timeoutMs < 0 ? nullptr : &ts, &waitMask);
 		if (n < 0 && errno != EINTR) {
 			LOGE("poll: %s", strerror(errno));
 			break;
@@ -115,6 +129,7 @@ int main(int argc, char **argv) {
 			for (const Message &m : msgs) server.handle(m);
 		}
 		if (n > 0) commands.afterPoll(fds, cmdFirst, cmdCount);
+		if (n > 0) channels.afterPoll(fds, chFirst, chCount);
 		server.processDeadlines();
 		if (linkWentDown) {
 			linkWentDown = false;

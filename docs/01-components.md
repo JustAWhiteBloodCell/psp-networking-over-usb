@@ -45,6 +45,7 @@ Update this register when the status of a component changes.
 | C7  | C      | Config and log      | DOC-40 section 8  | PROTOTYPE |
 | B1n | B1     | NATIVE backend      | DOC-30 section 3  | PROTOTYPE |
 | B1p | B1     | PSPLINK backend     | DOC-65 section 3  | PROTOTYPE |
+| B1a | B1     | AGENT backend       | DOC-66 section 8  | PROTOTYPE |
 
 ## 4. Implementation status
 

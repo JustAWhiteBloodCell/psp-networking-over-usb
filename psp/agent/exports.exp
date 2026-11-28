@@ -1,0 +1,19 @@
+# pnou_agent.prx (component G) exports.
+
+PSP_BEGIN_EXPORTS
+
+PSP_EXPORT_START(syslib, 0, 0x8000)
+PSP_EXPORT_FUNC_HASH(module_start)
+PSP_EXPORT_FUNC_HASH(module_stop)
+PSP_EXPORT_VAR_HASH(module_info)
+PSP_EXPORT_END
+
+# Channels for kernel modules (AGT-50). B-k finds them with sctrlHENFindFunction.
+PSP_EXPORT_START(PnouAgent, 0, 0x0001)
+PSP_EXPORT_FUNC_HASH(pnouAgentChanOpen)
+PSP_EXPORT_FUNC_HASH(pnouAgentChanClose)
+PSP_EXPORT_FUNC_HASH(pnouAgentChanRead)
+PSP_EXPORT_FUNC_HASH(pnouAgentChanWrite)
+PSP_EXPORT_END
+
+PSP_END_EXPORTS

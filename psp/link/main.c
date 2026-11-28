@@ -483,10 +483,12 @@ static const pnou_backend *choose_backend(SceSize args, const char *argp) {
 			if (strncmp(argp + i, "link=", 5) == 0) {
 				if (strncmp(argp + i + 5, "psplink", 7) == 0) return &pnou_backend_psplink;
 				if (strncmp(argp + i + 5, "native", 6) == 0) return &pnou_backend_native;
+				if (strncmp(argp + i + 5, "agent", 5) == 0) return &pnou_backend_agent;  /* DEV-51 */
 			}
 		}
 	}
-	return pnou_psplink_present() ? &pnou_backend_psplink : &pnou_backend_native;
+	if (pnou_psplink_present()) return &pnou_backend_psplink;
+	return pnou_agent_present() ? &pnou_backend_agent : &pnou_backend_native;
 }
 
 int module_start(SceSize args, void *argp) {

@@ -46,7 +46,7 @@ typedef struct pnou_link_info {
 	u32 generation;         /* Changes at each session start and end. */
 	u32 session_up;         /* 1 after a HELLO reply, 0 after link loss. */
 	u32 max_payload;        /* Agreed in HELLO. */
-	u32 link_mode;          /* 0 = native USB, 1 = PSPLINK */
+	u32 link_mode;          /* 0 = native USB, 1 = PSPLINK, 2 = dev agent */
 	u32 user_top;           /* End of user RAM (UNET-60): 0x0A000000 on PSP-1000. */
 	pnou_hello_rep hello;   /* The last HELLO reply. */
 } pnou_link_info;

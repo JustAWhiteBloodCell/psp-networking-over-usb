@@ -1,6 +1,6 @@
 # pnou_agent.prx - component G, the dev agent (DOC-66).
 TARGET = pnou_agent
-OBJS = main.o io.o cmd.o backend_native.o ctl.o
+OBJS = main.o io.o cmd.o chan.o backend_native.o ctl.o
 
 INCDIR = ../include ../../proto ../link
 CFLAGS = -Os -G0 -Wall -Werror -fno-pic -std=gnu99
@@ -9,6 +9,7 @@ CFLAGS += -DPNOU_NATIVE_PID=PNOU_AGENT_PID -DPNOU_NATIVE_DRIVER='"PnouAgentDrive
 ASFLAGS = $(CFLAGS)
 
 BUILD_PRX = 1
+PRX_EXPORTS = exports.exp
 
 USE_KERNEL_LIBC = 1
 USE_KERNEL_LIBS = 1

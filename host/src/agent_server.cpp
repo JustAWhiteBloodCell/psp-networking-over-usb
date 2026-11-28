@@ -211,9 +211,19 @@ void AgentServer::endSession(const char *why) {
 	files_.clear();
 	dirs_.clear();
 	dirPaths_.clear();
+	const bool was = session_;
 	if (session_ && why) LOGI("agent: session ended (%s)", why);
 	session_ = false;
 	failPending();
+	if (was && why && onSessionEnd) onSessionEnd();
+}
+
+bool AgentServer::sendToPsp(uint8_t type, const void *p1, size_t l1, const void *p2, size_t l2) {
+	if (!session_) return false;
+	MessageBuilder b(type, 0);
+	b.append(p1, l1);
+	if (l2) b.append(p2, l2);
+	return link_->send(b.finish());
 }
 
 void AgentServer::onLinkDown() {
@@ -232,10 +242,11 @@ void AgentServer::onHello(const Message &m) {
 	game_ = (h.flags & PNOU_A_HELLO_F_GAME) != 0;
 	pspMaxPayload_ = h.max_payload;
 	helloFlags_ = h.flags;
+	pspChanWindow_ = h.chan_window;
 	pnou_agent_hello_reply r{};
 	r.ret = 0;
 	r.max_payload = PNOU_NATIVE_PAYLOAD;
-	r.chan_window = 0;
+	r.chan_window = kHostChanWindow;
 	reply(m, &r, sizeof(r));
 	LOGI("agent: session open. Firmware %08x, %s, max payload %u, host0: = %s", firmware_,
 		game_ ? "game" : "XMB", pspMaxPayload_, root_.c_str());
@@ -254,6 +265,18 @@ void AgentServer::handle(const Message &m) {
 	case PNOU_BYE:
 		endSession("BYE from PSP");
 		return;
+	case PNOU_CHAN_DATA: {
+		pnou_chan_hdr h{};
+		if (session_ && m.read(0, &h) && onChanData) {
+			onChanData(h.channel, m.payload.data() + sizeof(h), m.payload.size() - sizeof(h));
+		}
+		return;
+	}
+	case PNOU_CHAN_CREDIT: {
+		pnou_chan_credit c{};
+		if (session_ && m.read(0, &c) && onChanCredit) onChanCredit(c.channel, c.bytes);
+		return;
+	}
 	case PNOU_LOG: {
 		pnou_log_hdr lh{};
 		if (m.read(0, &lh)) {

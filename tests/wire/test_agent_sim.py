@@ -12,6 +12,7 @@ import time
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, os.path.dirname(__file__))
 HOST_DIR = os.environ.get("PNOU_HOST_DIR", os.path.join(ROOT, "build", "host"))
 AGENTD = os.path.join(HOST_DIR, "pnou-agentd")
 SIM = os.path.join(HOST_DIR, "sim", "agent_io_sim")
@@ -25,6 +26,46 @@ def free_port():
     port = s.getsockname()[1]
     s.close()
     return port
+
+
+def proc_state(pid):
+    """Each thread: state, wait channel, syscall (for a process that does not stop)."""
+    out = []
+    try:
+        for t in sorted(os.listdir("/proc/%d/task" % pid)):
+            base = "/proc/%d/task/%s/" % (pid, t)
+            def rd(n):
+                try:
+                    with open(base + n) as f:
+                        return f.read().strip()
+                except OSError as e:
+                    return "?(%s)" % e.strerror
+            st = [l for l in rd("status").splitlines() if l.startswith(("Name", "State"))]
+            out.append("%s %s wchan=%s syscall=%s" % (t, " ".join(st), rd("wchan"), rd("syscall").split(" ")[0]))
+    except OSError as e:
+        out.append(str(e))
+    return "\n".join(out)
+
+
+def free_base(span=8):
+    """A base port with base + 0 to base + span - 1 free (command port and channels)."""
+    for _ in range(50):
+        base = free_port()
+        if base + span > 65535:
+            continue
+        socks = []
+        try:
+            for i in range(span):
+                s = socket.socket()
+                s.bind(("127.0.0.1", base + i))
+                socks.append(s)
+            return base
+        except OSError:
+            pass
+        finally:
+            for s in socks:
+                s.close()
+    raise RuntimeError("no free port block")
 
 
 def setUpModule():
@@ -50,7 +91,7 @@ class AgentBase(unittest.TestCase):
             f.write("secret\n")
         os.symlink(outside, os.path.join(self.root, "link_out"))  # AGT-23
         self.port = free_port()
-        self.cmd_port = free_port()
+        self.cmd_port = free_base()
         self.log = open(os.path.join(self.tmp.name, "agentd.log"), "w+")
         self.agentd = None
         self.start_agentd()
@@ -72,7 +113,14 @@ class AgentBase(unittest.TestCase):
     def stop_agentd(self):
         if self.agentd:
             self.agentd.terminate()
-            self.agentd.wait(5)
+            try:
+                self.agentd.wait(5)
+            except subprocess.TimeoutExpired:
+                state = proc_state(self.agentd.pid)
+                self.agentd.kill()
+                self.agentd.wait()
+                self.agentd = None
+                self.fail("pnou-agentd did not stop on SIGTERM\n" + state + "\n--- log ---\n" + self.agentd_log()[-3000:])
             self.agentd = None
 
     def tearDown(self):
@@ -259,18 +307,80 @@ class HarnessVia(AgentBase):
             p2.kill()
             p2.communicate()
 
-    def test_psp_nou_needs_phase3(self):
+    def test_psp_nou_commands(self):
+        """DEV-51: with --via agent, B-k loads with link=agent and the bridge uses port base + 5."""
+        h = self.harness("run", "cap_tcp", "--via", "agent", "--no-build", "--dry-run")
+        out, _ = h.communicate(timeout=30)
+        self.assertEqual(h.returncode, 0, out)
+        self.assertIn("agent 'ldstart host0:/psp/usbnet_link.prx link=agent'", out)
+        self.assertIn("--link tcp:127.0.0.1:%d " % (self.cmd_port + 5), out)
+        self.assertIn("agent 'ldstart host0:/tests/cap_tcp.prx'", out)
+
+class AgentChannel(AgentBase):
+    """AGT-51: channel N listens on base + N. The data path is in AgentStack."""
+
+    def test_no_client_port_layout(self):
         p = self.sim("serve")
         try:
             self.assertEqual(p.stdout.readline().strip(), "serving")
-            time.sleep(0.5)
-            h = self.harness("run", "cap_pure", "--via", "agent", "--no-build")
-            out, _ = h.communicate(timeout=40)
-            self.assertNotEqual(h.returncode, 0)
-            self.assertIn("needs the agent channels (DOC-66 phase 3)", out)
+            for ch in range(1, 8):
+                socket.create_connection(("127.0.0.1", self.cmd_port + ch), 2).close()  # AGT-51
         finally:
             p.kill()
             p.communicate()
+
+
+class AgentStack(AgentBase):
+    """DEV-51: B-k with link=agent over channel 5, psp-nou-host on TCP port base + 5, and the cap
+    test modules. The output must be the same as with PSPLINK mode (tests/sim/golden)."""
+
+    def run_cap(self, cap):
+        import test_wire as TW
+        exe = os.path.join(HOST_DIR, "sim", cap + "_agent_sim")
+        self.assertTrue(os.path.exists(exe), exe)
+        TW.Peer.start()
+        bridge = TW.Bridge(["--link", "tcp:127.0.0.1:%d" % (self.cmd_port + 5)])
+        try:
+            with open(os.path.join(self.root, "pnou_test.cfg"), "w") as f:
+                f.write("peer=127.0.0.1\nbase=%d\nutility=0\n" % TW.Peer.base)
+            env = dict(os.environ, PNOU_AGENT_SIM_PORT=str(self.port))
+            r = subprocess.run([exe], env=env, capture_output=True, text=True, timeout=90)
+            out_path = os.path.join(self.root, "__testoutput.txt")
+            self.assertTrue(os.path.exists(os.path.join(self.root, "__testfinish.txt")),
+                            "no __testfinish.txt\n" + r.stdout + r.stderr + "\n--- agentd ---\n" + self.agentd_log())
+            with open(out_path) as f:
+                out = f.read()
+        finally:
+            bridge.stop()
+            TW.Peer.stop()
+        with open(os.path.join(ROOT, "tests", "sim", "golden", cap + ".txt")) as f:
+            self.assertEqual(out.splitlines(), f.read().splitlines(), out)
+        return out
+
+    def test_cap_pure(self):
+        self.run_cap("cap_pure")
+
+    def test_cap_apctl(self):
+        self.run_cap("cap_apctl")
+
+    def test_cap_tcp(self):
+        out = self.run_cap("cap_tcp")
+        self.assertIn("recv = -1 errno 11, time in 230..400 ms = 1", out)
+
+
+
+class AgentNids(unittest.TestCase):
+    """AGT-50: the NIDs in pnou_agent_lib.h are the SHA-1 NIDs that psp-build-exports makes."""
+
+    def test_nids(self):
+        import hashlib
+        import re
+        with open(os.path.join(ROOT, "psp", "include", "pnou_agent_lib.h")) as f:
+            found = re.findall(r"#define NID_(\w+)\s+0x([0-9A-Fa-f]{8})u", f.read())
+        self.assertEqual(len(found), 4)
+        for name, nid in found:
+            want = int.from_bytes(hashlib.sha1(name.encode()).digest()[:4], "little")
+            self.assertEqual(int(nid, 16), want, name)
 
 
 if __name__ == "__main__":

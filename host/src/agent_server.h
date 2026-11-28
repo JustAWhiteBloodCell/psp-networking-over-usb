@@ -36,8 +36,19 @@ public:
 	// ms until the next request time limit, or -1.
 	int msUntilDeadline() const;
 	void processDeadlines();
-	// Called after each new session (A_HELLO).
+	// Called after each new session (A_HELLO), and at its end.
 	std::function<void()> onSession;
+	std::function<void()> onSessionEnd;
+	// Channels (section 8): CHAN_DATA and CHAN_CREDIT from G.
+	std::function<void(uint32_t channel, const uint8_t *data, size_t len)> onChanData;
+	std::function<void(uint32_t channel, uint32_t bytes)> onChanCredit;
+	// The start credit that G gives for each channel (A_HELLO chan_window, AGT-52).
+	uint32_t pspChanWindow() const { return pspChanWindow_; }
+	// The start credit that D gives G for each channel (A_HELLO reply).
+	static constexpr uint32_t kHostChanWindow = 65536;
+	// Sends one message to G (no reply). Returns false if there is no session.
+	bool sendToPsp(uint8_t type, const void *p1, size_t l1, const void *p2 = nullptr, size_t l2 = 0);
+	uint32_t pspMaxPayload() const { return pspMaxPayload_; }
 
 	// PSP errno for a host errno (AGT-13).
 	static int32_t pspErrno(int hostErrno);
@@ -61,6 +72,7 @@ private:
 	bool game_ = false;
 	uint32_t pspMaxPayload_ = PNOU_MIN_PAYLOAD;
 	uint32_t helloFlags_ = 0;
+	uint32_t pspChanWindow_ = 0;
 	uint32_t nextSeq_ = 1;
 	struct Pending {
 		uint8_t type;

@@ -27,7 +27,12 @@ PSP_MODULE_INFO("pnou_agent", 0x1006, 1, 0);
 #define PING_LIMIT  3          /* AGT-11 */
 #define CALL_LIMIT  10000000   /* us: D always replies; this only stops a lost reply */
 
-static const pnou_backend *g_be = &pnou_backend_native;  /* AGT-02: B1n with the agent PID */
+/* AGT-02: B1n with the agent PID. The simulation gives its own link (B-k has pnou_backend_native). */
+#ifndef AGENT_LINK
+#define AGENT_LINK pnou_backend_native
+#endif
+extern const pnou_backend AGENT_LINK;
+static const pnou_backend *g_be = &AGENT_LINK;
 static volatile int g_running;
 static volatile int g_sessionUp;
 static SceUID g_rxThread = -1, g_aliveThread = -1;
@@ -153,6 +158,10 @@ static void on_message(const pnou_hdr *h, const u8 *payload) {
 	const u8 type = h->type;
 	if (type == (PNOU_A_HELLO | PNOU_TYPE_REPLY)) {
 		if (h->seq == g_helloSeq && !g_sessionUp) {
+			pnou_agent_hello_reply r;
+			memset(&r, 0, sizeof(r));
+			memcpy(&r, payload, h->length < sizeof(r) ? h->length : sizeof(r));
+			agent_chan_session(r.chan_window);
 			g_pingsUnanswered = 0;
 			g_sessionUp = 1;
 			agent_log("pnou_agent: session started");
@@ -165,6 +174,14 @@ static void on_message(const pnou_hdr *h, const u8 *payload) {
 	}
 	if (type == PNOU_PING) {
 		send_msg(PNOU_PING | PNOU_TYPE_REPLY, h->seq, payload, h->length, NULL, 0);
+		return;
+	}
+	if (type == PNOU_CHAN_DATA) {
+		agent_chan_data(payload, h->length);
+		return;
+	}
+	if (type == PNOU_CHAN_CREDIT) {
+		agent_chan_credit(payload, h->length);
 		return;
 	}
 	if (type == PNOU_BYE) {
@@ -241,6 +258,7 @@ static int alive_thread(SceSize args, void *argp) {
 			hello.min_version = PNOU_AGENT_VERSION;
 			hello.max_version = PNOU_AGENT_VERSION;
 			hello.max_payload = AGENT_PAYLOAD;
+			hello.chan_window = CHAN_RING;
 			hello.firmware = (u32)sceKernelDevkitVersion();
 			hello.flags = (game_mode() ? PNOU_A_HELLO_F_GAME : 0) | agent_cmd_reset_flags();
 			g_helloSeq = next_seq();
@@ -317,7 +335,7 @@ int module_start(SceSize args, void *argp) {
 		stop_all();
 		return 1;
 	}
-	if (agent_io_init() < 0 || agent_cmd_init(args, argp) < 0) {
+	if (agent_chan_init() < 0 || agent_io_init() < 0 || agent_cmd_init(args, argp) < 0) {
 		stop_all();
 		return 1;
 	}

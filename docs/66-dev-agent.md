@@ -1,6 +1,6 @@
 # DOC-66: Dev agent
 
-Status: PROTOTYPE. Phases 1 and 2 are done in the host simulation (L2s, `tests/wire/test_agent_sim.py`).
+Status: PROTOTYPE. Phases 1 to 3 are done in the host simulation (L2s, `tests/wire/test_agent_sim.py`).
 They have not run on a PSP (section 10).
 
 ## 1. Purpose
@@ -156,6 +156,10 @@ uses channel 5 for the psp-nou messages (backend `agent`, DEV-51).
 | AGT-51 | D must forward channel N to TCP port `<base> + N` on 127.0.0.1. The default base is 10100.      |
 | AGT-52 | Each side must send CHAN_DATA only within the credit of the other side. The start credit is the receive buffer size in A_HELLO. |
 | AGT-53 | G must give channel data to the module in order, with no loss.                                   |
+| AGT-54 | G must have a receive ring of 8 KiB for each open channel. Two channels can be open at one time (RISK-16). G gives credit back when the module reads, in steps of 2 KiB. |
+| AGT-55 | D must give credit back to G when it has written the data to its TCP client. With no client, D must drop the data and give the credit back at once (as usbhostfs_pc). |
+| AGT-56 | At each new session, G must empty the rings. Both sides must start the credit again from the A_HELLO values. |
+| AGT-57 | D must accept one TCP client for each channel. A new client replaces the old one. |
 
 ## 9. Host command port and harness
 
@@ -215,3 +219,18 @@ Phase 2 status (2026-11-27):
 | Harness `--via agent` (DEV-50, DEV-52) | Done for `up`, `reset`, and `run` or `gen-expected` with `--target psp-wlan`. `--target psp-nou` needs phase 3. |
 | L2s: commands, errors, queue, reset, harness reset | Pass, also with ASan and UBSan. The sim loads fake modules (`tests/sim/sim_modules.c`) through `host0:`. |
 | L3 on a PSP | Not done (see phase 1). |
+
+Phase 3 status (2026-11-27):
+
+| Item | Status |
+|------|--------|
+| G: channels and the `PnouAgent` library (`psp/agent/chan.c`, `exports.exp`) | Done. The NIDs are the SHA-1 NIDs (`psp/include/pnou_agent_lib.h`). 15 KiB code, 126 KiB bss. |
+| B-k: backend `agent` (`psp/link/backend_agent.c`), `link=agent` | Done. Without `link=`, B-k takes PSPLINK, then the agent, then NATIVE. |
+| D: channel ports `<base>` + 1 to 7 (`host/src/agent_channels.cpp`) | Done. |
+| Harness `--via agent --target psp-nou` | Done: B-k loads with `link=agent`. psp-nou-host connects to port 10105. |
+| L2s: cap_pure, cap_apctl and cap_tcp with B-k over the agent channel (`<cap>_agent_sim`) | Pass. Their output is the same as the PSPLINK-mode golden files. Also with ASan and UBSan. |
+| L3 on a PSP | Not done (see phase 1). |
+
+Note: The ASan runs found a lost SIGTERM in the main loop of D and of psp-nou-host (a signal between
+the stop check and `poll`). Both now wait with `ppoll` and the stop signals blocked outside it.
+

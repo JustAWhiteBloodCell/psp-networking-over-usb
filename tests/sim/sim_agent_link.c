@@ -73,7 +73,7 @@ static int sim_read(void *buf, int max, int timeout_us) {
 	return (int)n;
 }
 
-const pnou_backend pnou_backend_native = {
+const pnou_backend pnou_agent_sim_link = {
 	"sim-agent", 0, PNOU_NATIVE_PAYLOAD, 0,
 	sim_open, sim_close, sim_write, sim_read,
 };

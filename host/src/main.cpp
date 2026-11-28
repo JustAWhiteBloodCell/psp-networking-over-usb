@@ -98,6 +98,15 @@ int main(int argc, char **argv) {
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
 	signal(SIGPIPE, SIG_IGN);
+	// SIGINT and SIGTERM come only inside ppoll(): a signal between the g_stop check and the wait
+	// would otherwise be lost, and the wait could have no time limit.
+	sigset_t stopSignals, waitMask;
+	sigemptyset(&stopSignals);
+	sigaddset(&stopSignals, SIGINT);
+	sigaddset(&stopSignals, SIGTERM);
+	sigprocmask(SIG_BLOCK, &stopSignals, &waitMask);
+	sigdelset(&waitMask, SIGINT);
+	sigdelset(&waitMask, SIGTERM);
 
 	std::string error;
 	std::unique_ptr<Link> link = make_link(linkSpec, usb, &error);
@@ -140,7 +149,8 @@ int main(int argc, char **argv) {
 		if (us >= 0) timeoutMs = (int)((us + 999) / 1000);
 		if (tickMs >= 0 && (timeoutMs < 0 || tickMs < timeoutMs)) timeoutMs = tickMs;
 
-		const int n = poll(fds.data(), fds.size(), timeoutMs);
+		timespec ts{ timeoutMs / 1000, (long)(timeoutMs % 1000) * 1000000L };
+		const int n = ppoll(fds.data(), fds.size(), timeoutMs < 0 ? nullptr : &ts, &waitMask);
 		if (n < 0 && errno != EINTR) {
 			LOGE("poll: %s", strerror(errno));
 			break;
