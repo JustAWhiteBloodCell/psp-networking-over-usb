@@ -18,6 +18,7 @@ connection through its USB cable. A host computer opens the real sockets.
 | DOC-50 | [50-translation-rules.md](50-translation-rules.md)     | PSP-to-host value translation             |
 | DOC-60 | [60-test-plan.md](60-test-plan.md)                     | Test plan and capability suites           |
 | DOC-65 | [65-dev-harness.md](65-dev-harness.md)                 | Development loop and harness on a real PSP|
+| DOC-66 | [66-dev-agent.md](66-dev-agent.md)                     | Dev agent: resident PSPLINK replacement   |
 | DOC-70 | [70-open-items.md](70-open-items.md)                   | Risks, open questions, decision log       |
 | DOC-90 | [90-glossary.md](90-glossary.md)                       | Terms and abbreviations                   |
 
@@ -54,6 +55,7 @@ requirement in code, in commits, or in other documents.
 | TEST-  | Test plan (DOC-60)           |
 | CAP-   | Capabilities (DOC-60)        |
 | DEV-   | Development harness (DOC-65) |
+| AGT-   | Dev agent (DOC-66)           |
 | DEC-   | Decisions (DOC-70)           |
 | RISK-  | Risks (DOC-70)               |
 | Q-     | Open questions (DOC-70)      |

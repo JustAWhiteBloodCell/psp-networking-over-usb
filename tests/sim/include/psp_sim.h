@@ -65,8 +65,14 @@ int sceKernelGetModel(void);
 
 #define PSP_O_RDONLY 0x0001
 #define PSP_O_WRONLY 0x0002
+#define PSP_O_RDWR   0x0003
+#define PSP_O_APPEND 0x0100
 #define PSP_O_CREAT  0x0200
 #define PSP_O_TRUNC  0x0400
+#define PSP_O_EXCL   0x0800
+#define PSP_SEEK_SET 0
+#define PSP_SEEK_CUR 1
+#define PSP_SEEK_END 2
 SceUID sceIoOpen(const char *file, int flags, int mode);
 int sceIoRead(SceUID fd, void *data, SceSize size);
 int sceIoWrite(SceUID fd, const void *data, SceSize size);

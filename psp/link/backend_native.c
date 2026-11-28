@@ -29,7 +29,14 @@ static int native_read(void *buf, int max, int timeout_us) { (void)buf; (void)ma
 #include <pspusbbus.h>
 #include <string.h>
 
-#define DRIVER_NAME   "PnouUsbDriver"
+/* The dev agent (DOC-66, AGT-02) compiles this file with its own PID and driver name. */
+#ifndef PNOU_NATIVE_PID
+#define PNOU_NATIVE_PID     PNOU_USB_PID_DEFAULT
+#endif
+#ifndef PNOU_NATIVE_DRIVER
+#define PNOU_NATIVE_DRIVER  "PnouUsbDriver"
+#endif
+#define DRIVER_NAME   PNOU_NATIVE_DRIVER
 #define PACKET_FS     64
 #define PACKET_HS     512
 #define BUF_SIZE      (PNOU_HDR_SIZE + PNOU_NATIVE_PAYLOAD)
@@ -44,7 +51,7 @@ static int native_read(void *buf, int max, int timeout_us) { (void)buf; (void)ma
 /* ---- descriptors (WIRE-01 to WIRE-04) ---- */
 
 static struct DeviceDescriptor g_devHi = {
-	18, 1, 0x0200, 0, 0, 0, 64, PNOU_USB_VID, PNOU_USB_PID_DEFAULT, 0x0100, 0, 0, 0, 1
+	18, 1, 0x0200, 0, 0, 0, 64, PNOU_USB_VID, PNOU_NATIVE_PID, 0x0100, 0, 0, 0, 1
 };
 static struct ConfigDescriptor g_confHi = { 9, 2, 9 + 9 + 2 * 7, 1, 1, 0, 0xC0, 0 };
 static struct InterfaceDescriptor g_intf = { 9, 4, 0, 0, 2, 0xFF, 0x00, 0x00, 0 };
@@ -53,7 +60,7 @@ static struct EndpointDescriptor g_epHi[2] = {
 	{ 7, 5, 0x02, 2, PACKET_HS, 0 },
 };
 static struct DeviceDescriptor g_devFs = {
-	18, 1, 0x0200, 0, 0, 0, 64, PNOU_USB_VID, PNOU_USB_PID_DEFAULT, 0x0100, 0, 0, 0, 1
+	18, 1, 0x0200, 0, 0, 0, 64, PNOU_USB_VID, PNOU_NATIVE_PID, 0x0100, 0, 0, 0, 1
 };
 static struct ConfigDescriptor g_confFs = { 9, 2, 9 + 9 + 2 * 7, 1, 1, 0, 0xC0, 0 };
 static struct EndpointDescriptor g_epFs[2] = {
@@ -182,7 +189,7 @@ static int native_open(void) {
 	r = sceUsbStart(DRIVER_NAME, 0, 0);
 	if (r < 0) goto fail;  /* Another USB driver (PSPLINK, USB mode) has the port: RISK-02. */
 	g_drvStarted = 1;
-	r = sceUsbActivate(PNOU_USB_PID_DEFAULT);
+	r = sceUsbActivate(PNOU_NATIVE_PID);
 	if (r < 0) goto fail;
 	g_activated = 1;
 	return 0;
@@ -197,7 +204,7 @@ static void native_close(void) {
 		sceUsbbdReqCancelAll(&g_endp[1]);
 		sceUsbbdReqCancelAll(&g_endp[2]);
 	}
-	if (g_activated) sceUsbDeactivate(PNOU_USB_PID_DEFAULT);
+	if (g_activated) sceUsbDeactivate(PNOU_NATIVE_PID);
 	if (g_drvStarted) sceUsbStop(DRIVER_NAME, 0, 0);
 	if (g_busStarted) sceUsbStop(PSP_USBBUS_DRIVERNAME, 0, 0);
 	if (g_registered) sceUsbbdUnregister(&g_driver);

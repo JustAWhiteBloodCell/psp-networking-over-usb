@@ -29,6 +29,7 @@
 | DEC-23 | Restart commands (CTL) in B-k, each one in or out of the build by a define (DOC-10 section 10). | NATIVE mode has no `pspsh reset`. Three operations are sufficient: XMB, start an EBOOT, full reboot. A release build has none. | A run-time switch in `psp-nou.ini`. The code stays in the module, and a wrong ini enables it. |
 | DEC-24 | Test C1 with a fake PSP: a FunctionFS gadget on dummy_hcd, relayed to TCP (L2u). Detach is the host device with authorized=0. | The USB host side (libusb, usbfs, ZLPs, detach) is tested with no PSP. The PSP side of the tests is the wire client or L2s. | Wait for the PSP. Or a USB/IP device: no host controller driver, so no real detach. UDC unbind as detach: FunctionFS does not bind again. |
 | DEC-25 | A has its own function hook (SHIM-16), used when the CFW has no `sctrlHENHijackFunction`. | The test PSP probably runs PRO CFW. PRO's SystemControl exports sctrlHENFindFunction, sctrlKernelExitVSH, sctrlKernelLoadExecVSHMs2 and sctrlKernelRand with the same NIDs as ARK-4, but not sctrlHENHijackFunction, sctrlFlushCache or sctrlGetInitPARAM (procfw SystemControl/exports.exp). | Require ARK-4. Or a PRO-only build. |
+| DEC-26 | A resident dev agent (G, DOC-66) loaded at boot by the CFW. It replaces PSPLINK in the loop. B-k talks to it through a channel, as with PSPLINK. | No PSPLINK start by hand after each restart. The link stays up when B reloads (the reason of DEC-15). One PID for the VM passthrough. | Dev functions in B-k (rejected by DEC-15). A boot plugin that only starts PSPLINK: still no recovery after a crash, and two PIDs. |
 
 ## 2. Risks
 
@@ -48,13 +49,14 @@
 | RISK-13 | The firmware pspnet.prx exports about 104 sceNet functions (BPF, interface config). The PPSSPP table and B-u have 8. | A game that imports one of the others gets an unresolved import (0x8002013A). | `tools/check_nids.py` lists them. Add stubs when a game needs one. |
 | RISK-14 | A restores the first 4 words of each hooked function at module stop (DEV-20). If another plugin hooked the same function after A, its hook is lost. | That plugin stops working until the next boot. | Unload A only in the dev loop. |
 | RISK-15 | The B-k and B-u code has run only in the host simulation (L2s). | Faults in USB, PSPLINK, kernel calls and module loading are not found yet. | L3 on the PSP (DOC-65). |
+| RISK-16 | The dev agent (G) is resident with 97 KiB of kernel buffers. B-k adds 86 KiB when it loads. | Kernel memory runs out in some games. B-k does not start. | Measure the free kernel memory with G (Q-13). Share the B1n buffers with G, or reduce AGENT_PAYLOAD to 8 KiB. |
 | RISK-09 | USB latency (about 0.25 ms to 1 ms for each round trip) is higher than real WLAN calls.    | Games that do many small calls are slow.   | Measure (TEST-47). Batch calls later if necessary.                        |
 
 ## 3. Open questions
 
 | ID   | Question                                                                                                        | Owner | Needed for |
 |------|-----------------------------------------------------------------------------------------------------------------|-------|------------|
-| Q-01 | Which USB PID must psp-nou use? It must not be 0x01C9 (usbhostfs). Find a PID that no Sony device uses.        | -     | WIRE-03    |
+| Q-01 | Which USB PIDs must psp-nou and the dev agent use (now 0x01CB and 0x01CA)? They must not be 0x01C9 (usbhostfs). Find PIDs that no Sony device uses. | -     | WIRE-03    |
 | Q-02 | Which hook point works on ARK-4 and on PRO/ME for module load redirection? Is a CFW load handler available?     | -     | DOC-20 3.2 |
 | Q-03 | Is `sceKernelRegisterThreadEventHandler` available to a kernel module on 6.60/6.61 to see thread deletion?      | -     | UNET-23    |
 | Q-04 | Is one module (A and B together) simpler? Then the USB driver loads for every game.                            | -     | DEC-13     |

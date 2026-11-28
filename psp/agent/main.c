@@ -1,0 +1,339 @@
+/*
+ * pnou_agent.prx - component G (DOC-66): the resident dev agent. It replaces PSPLINK in the loop.
+ *
+ * Threads:
+ *   rx    reads the link, splits messages (WIRE-70), gives replies to the waiting call (AGT-25)
+ *   alive sends A_HELLO each 1 s until a session starts, then PING each 1 s (AGT-10, AGT-11)
+ *
+ * Phase 1: the link, the session and the host0: driver (io.c). The host commands (MOD_*, A_RESET)
+ * get PNOU_A_ENOTSUP until phase 2.
+ */
+#include <pspkernel.h>
+#include <stdint.h>
+#include <string.h>
+#ifndef PNOU_SIM
+#include <pspctrl.h>
+#include <pspinit.h>
+#include <pspmodulemgr.h>
+#endif
+
+#include "agent.h"
+#include "backend.h"
+
+PSP_MODULE_INFO("pnou_agent", 0x1006, 1, 0);
+
+#define RX_BUF      (2 * (PNOU_HDR_SIZE + AGENT_PAYLOAD))
+#define TX_BUF      (PNOU_HDR_SIZE + AGENT_PAYLOAD)
+#define PING_LIMIT  3          /* AGT-11 */
+#define CALL_LIMIT  10000000   /* us: D always replies; this only stops a lost reply */
+
+static const pnou_backend *g_be = &pnou_backend_native;  /* AGT-02: B1n with the agent PID */
+static volatile int g_running;
+static volatile int g_sessionUp;
+static SceUID g_rxThread = -1, g_aliveThread = -1;
+static SceUID g_lock = -1;       /* session and call state */
+static SceUID g_txLock = -1;     /* one message at a time on the link */
+static SceUID g_callLock = -1;   /* one call at a time (AGT-22) */
+static SceUID g_callDone = -1;
+static u32 g_nextSeq = 1;
+static u32 g_helloSeq;
+static int g_pingsUnanswered;
+
+/* The waiting call. Valid while g_call.waiting is 1. */
+static struct {
+	int waiting;
+	u32 seq;
+	u8 type;
+	void *reply;
+	u32 max;
+	u32 len;
+	int status;
+} g_call;
+
+static u8 g_rx[RX_BUF];
+static u32 g_rxLen;
+static u8 g_tx[TX_BUF];
+
+static void lock(SceUID s) { sceKernelWaitSema(s, 1, NULL); }
+static void unlock(SceUID s) { sceKernelSignalSema(s, 1); }
+
+static u32 next_seq(void) {
+	lock(g_lock);
+	u32 s = g_nextSeq++;
+	if (g_nextSeq == 0) g_nextSeq = 1;  /* WIRE-24 */
+	unlock(g_lock);
+	return s;
+}
+
+static int send_msg(u8 type, u32 seq, const void *p1, u32 l1, const void *p2, u32 l2) {
+	if (PNOU_HDR_SIZE + l1 + l2 > TX_BUF) return -1;
+	lock(g_txLock);
+	pnou_hdr h;
+	h.magic = PNOU_MAGIC;
+	h.version = PNOU_VERSION;
+	h.type = type;
+	h.flags = 0;
+	h.seq = seq;
+	h.length = l1 + l2;
+	memcpy(g_tx, &h, sizeof(h));
+	if (l1) memcpy(g_tx + PNOU_HDR_SIZE, p1, l1);
+	if (l2) memcpy(g_tx + PNOU_HDR_SIZE + l1, p2, l2);
+	const int r = g_be->write(g_tx, PNOU_HDR_SIZE + l1 + l2);
+	unlock(g_txLock);
+	return r;
+}
+
+int agent_session_up(void) {
+	return g_sessionUp;
+}
+
+void agent_log(const char *text) {
+	pnou_log_hdr lh = { 1, PNOU_SRC_AGENT };
+	if (g_sessionUp) send_msg(PNOU_LOG, 0, &lh, sizeof(lh), text, strlen(text));
+}
+
+/* The waiting call gets PNOU_A_EIO (AGT-11). */
+static void session_down(void) {
+	lock(g_lock);
+	g_sessionUp = 0;
+	if (g_call.waiting) {
+		g_call.waiting = 0;
+		g_call.status = PNOU_A_EIO;
+		sceKernelSignalSema(g_callDone, 1);
+	}
+	unlock(g_lock);
+}
+
+int agent_call(u8 type, const void *p1, u32 l1, const void *p2, u32 l2, void *reply, u32 max, u32 *reply_len) {
+	if (!g_sessionUp) return PNOU_A_EIO;  /* AGT-21 */
+	lock(g_callLock);
+	const u32 seq = next_seq();
+	lock(g_lock);
+	g_call.waiting = 1;
+	g_call.seq = seq;
+	g_call.type = type;
+	g_call.reply = reply;
+	g_call.max = max;
+	g_call.len = 0;
+	g_call.status = 0;
+	unlock(g_lock);
+	int status;
+	if (send_msg(type, seq, p1, l1, p2, l2) < 0) {
+		lock(g_lock);
+		g_call.waiting = 0;
+		unlock(g_lock);
+		status = PNOU_A_EIO;
+	} else {
+		SceUInt timeout = CALL_LIMIT;
+		const int w = sceKernelWaitSema(g_callDone, 1, &timeout);
+		lock(g_lock);
+		if (w < 0 && g_call.waiting) {
+			g_call.waiting = 0;  /* A late reply is dropped. */
+			g_call.status = PNOU_A_EIO;
+		} else if (w < 0) {
+			/* The reply came between the timeout and the lock: take the signal. */
+			unlock(g_lock);
+			sceKernelWaitSema(g_callDone, 1, NULL);
+			lock(g_lock);
+		}
+		status = g_call.status;
+		if (reply_len) *reply_len = g_call.len;
+		unlock(g_lock);
+	}
+	unlock(g_callLock);
+	return status;
+}
+
+/* ---- receive path ---------------------------------------------------------- */
+
+static void on_message(const pnou_hdr *h, const u8 *payload) {
+	const u8 type = h->type;
+	if (type == (PNOU_A_HELLO | PNOU_TYPE_REPLY)) {
+		if (h->seq == g_helloSeq && !g_sessionUp) {
+			g_pingsUnanswered = 0;
+			g_sessionUp = 1;
+			agent_log("pnou_agent: session started");
+		}
+		return;
+	}
+	if (type == (PNOU_PING | PNOU_TYPE_REPLY)) {
+		g_pingsUnanswered = 0;
+		return;
+	}
+	if (type == PNOU_PING) {
+		send_msg(PNOU_PING | PNOU_TYPE_REPLY, h->seq, payload, h->length, NULL, 0);
+		return;
+	}
+	if (type == PNOU_BYE) {
+		session_down();
+		return;
+	}
+	if (type & PNOU_TYPE_REPLY) {
+		lock(g_lock);
+		if (g_call.waiting && g_call.seq == h->seq && g_call.type == (type & ~PNOU_TYPE_REPLY)) {
+			const u32 n = h->length < g_call.max ? h->length : g_call.max;
+			if (n) memcpy(g_call.reply, payload, n);
+			g_call.len = n;
+			g_call.status = 0;
+			g_call.waiting = 0;
+			sceKernelSignalSema(g_callDone, 1);
+		}
+		unlock(g_lock);
+		return;
+	}
+	if (type >= PNOU_MOD_LDSTART && type <= PNOU_A_RESET) {
+		const int32_t ret = PNOU_A_ENOTSUP;  /* phase 2 */
+		send_msg(type | PNOU_TYPE_REPLY, h->seq, &ret, sizeof(ret), NULL, 0);
+	}
+}
+
+/* WIRE-70: the link can be a byte stream (simulation). One USB transfer is also a valid stream. */
+static void split_messages(void) {
+	u32 pos = 0;
+	while (g_rxLen - pos >= PNOU_HDR_SIZE) {
+		pnou_hdr h;
+		memcpy(&h, g_rx + pos, sizeof(h));
+		if (h.magic != PNOU_MAGIC || h.version != PNOU_VERSION || h.length > AGENT_PAYLOAD) {
+			pos++;  /* WIRE-20: look for the next magic */
+			continue;
+		}
+		if (g_rxLen - pos < PNOU_HDR_SIZE + h.length) break;
+		on_message(&h, g_rx + pos + PNOU_HDR_SIZE);
+		pos += PNOU_HDR_SIZE + h.length;
+	}
+	if (pos) {
+		memmove(g_rx, g_rx + pos, g_rxLen - pos);
+		g_rxLen -= pos;
+	}
+}
+
+static int rx_thread(SceSize args, void *argp) {
+	while (g_running) {
+		const int n = g_be->read(g_rx + g_rxLen, RX_BUF - g_rxLen, 100000);
+		if (n < 0) {
+			if (g_sessionUp) session_down();  /* detach */
+			g_rxLen = 0;
+			sceKernelDelayThread(100000);
+			continue;
+		}
+		g_rxLen += (u32)n;
+		split_messages();
+		if (g_rxLen == RX_BUF) g_rxLen = 0;  /* Only junk fills the buffer: drop it. */
+	}
+	return sceKernelExitDeleteThread(0);
+}
+
+static int game_mode(void) {
+#ifdef PNOU_SIM
+	return 1;
+#else
+	return sceKernelInitKeyConfig() == PSP_INIT_KEYCONFIG_GAME;
+#endif
+}
+
+static int alive_thread(SceSize args, void *argp) {
+	while (g_running) {
+		if (!g_sessionUp) {
+			pnou_agent_hello hello;
+			memset(&hello, 0, sizeof(hello));
+			hello.min_version = PNOU_AGENT_VERSION;
+			hello.max_version = PNOU_AGENT_VERSION;
+			hello.max_payload = AGENT_PAYLOAD;
+			hello.firmware = (u32)sceKernelDevkitVersion();
+			hello.flags = game_mode() ? PNOU_A_HELLO_F_GAME : 0;
+			g_helloSeq = next_seq();
+			if (send_msg(PNOU_A_HELLO, g_helloSeq, &hello, sizeof(hello), NULL, 0) < 0) {
+				sceKernelDelayThread(100000);  /* not attached yet: try again soon */
+				continue;
+			}
+		} else if (g_pingsUnanswered >= PING_LIMIT) {
+			session_down();  /* AGT-11 */
+		} else {
+			u8 opaque[8] = { 'p', 'n', 'o', 'u', 'a', 'g', 'n', 't' };
+			g_pingsUnanswered++;
+			send_msg(PNOU_PING, next_seq(), opaque, sizeof(opaque), NULL, 0);
+		}
+		for (int i = 0; i < 10 && g_running; i++) sceKernelDelayThread(100000);
+	}
+	return sceKernelExitDeleteThread(0);
+}
+
+/* ---- module start and stop --------------------------------------------------- */
+
+/* AGT-03: hold L at boot to keep the agent out. */
+static int skip_requested(void) {
+#ifdef PNOU_SIM
+	return 0;
+#else
+	SceCtrlData pad;
+	memset(&pad, 0, sizeof(pad));
+	sceCtrlPeekBufferPositive(&pad, 1);
+	return (pad.Buttons & PSP_CTRL_LTRIGGER) != 0;
+#endif
+}
+
+/* AGT-04: PSPLINK has the "host" driver and the USB port. */
+static int psplink_loaded(void) {
+#ifdef PNOU_SIM
+	return 0;
+#else
+	return sceKernelFindModuleByName("USBHostFS") != NULL;
+#endif
+}
+
+static void stop_all(void) {
+	g_running = 0;
+	SceUInt t = 2000000;
+	if (g_rxThread >= 0) sceKernelWaitThreadEnd(g_rxThread, &t);
+	t = 2000000;
+	if (g_aliveThread >= 0) sceKernelWaitThreadEnd(g_aliveThread, &t);
+	g_rxThread = g_aliveThread = -1;
+	session_down();
+	agent_io_exit();
+	g_be->close();
+	if (g_callDone >= 0) sceKernelDeleteSema(g_callDone);
+	if (g_callLock >= 0) sceKernelDeleteSema(g_callLock);
+	if (g_txLock >= 0) sceKernelDeleteSema(g_txLock);
+	if (g_lock >= 0) sceKernelDeleteSema(g_lock);
+	g_callDone = g_callLock = g_txLock = g_lock = -1;
+}
+
+int module_start(SceSize args, void *argp) {
+	if (skip_requested() || psplink_loaded()) {
+		return 1;  /* AGT-03, AGT-04: not resident */
+	}
+	g_lock = sceKernelCreateSema("pnou_agent", 0, 1, 1, NULL);
+	g_txLock = sceKernelCreateSema("pnou_agent_tx", 0, 1, 1, NULL);
+	g_callLock = sceKernelCreateSema("pnou_agent_call", 0, 1, 1, NULL);
+	g_callDone = sceKernelCreateSema("pnou_agent_done", 0, 0, 1, NULL);
+	if (g_lock < 0 || g_txLock < 0 || g_callLock < 0 || g_callDone < 0) {
+		stop_all();
+		return 1;
+	}
+	int r = g_be->open();
+	if (r < 0) {
+		stop_all();
+		return 1;
+	}
+	if (agent_io_init() < 0) {
+		stop_all();
+		return 1;
+	}
+	g_running = 1;
+	/* AGT-06: the threads do the work. module_start returns at once. */
+	g_rxThread = sceKernelCreateThread("pnou_agent_rx", rx_thread, 0x11, 0x2000, 0, NULL);
+	g_aliveThread = sceKernelCreateThread("pnou_agent_alive", alive_thread, 0x20, 0x1000, 0, NULL);
+	if (g_rxThread < 0 || g_aliveThread < 0) {
+		stop_all();
+		return 1;
+	}
+	sceKernelStartThread(g_rxThread, 0, NULL);
+	sceKernelStartThread(g_aliveThread, 0, NULL);
+	return 0;
+}
+
+int module_stop(SceSize args, void *argp) {
+	if (g_sessionUp) send_msg(PNOU_BYE, 0, &(u32){ 0 }, sizeof(u32), NULL, 0);
+	stop_all();
+	return 0;
+}

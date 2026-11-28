@@ -11,7 +11,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "pspiofilemgr_kernel.h"
+#ifndef PNOU_SIM_AGENT
 #include "usbnet_link.h"
+#endif
 
 #define SCE_KERNEL_ERROR_WAIT_TIMEOUT ((int)0x800201A8)
 #define SCE_KERNEL_ERROR_UNKNOWN_UID  ((int)0x800200CB)
@@ -192,9 +195,78 @@ unsigned int sceKernelGetSystemTimeLow(void) {
 int sceKernelDevkitVersion(void) { return 0x06060010; }
 int sceKernelGetModel(void) { return 0; }
 
-/* ---- IO: host0:/ is $PNOU_SIM_HOST0 ---- */
+/* ---- IO ----
+ * host0:/ goes to an added "host" driver (the dev agent, DOC-66 section 5). With no driver, it is
+ * the folder $PNOU_SIM_HOST0. Driver fds are DRV_FD_BASE and up. */
+
+#define DRV_FD_BASE 0x10000
+#define DRV_FILES   64
+static PspIoDrv *g_hostDrv;
+static PspIoDrvArg g_hostDrvArg;
+static PspIoDrvFileArg g_drvFiles[DRV_FILES];
+static int g_drvFileUsed[DRV_FILES];
+static pthread_mutex_t g_drvLock = PTHREAD_MUTEX_INITIALIZER;
+
+int sceIoAddDrv(PspIoDrv *drv) {
+	if (strcmp(drv->name, "host") != 0 || g_hostDrv) return -1;
+	g_hostDrvArg.drv = drv;
+	g_hostDrvArg.arg = NULL;
+	if (drv->funcs->IoInit) drv->funcs->IoInit(&g_hostDrvArg);
+	g_hostDrv = drv;
+	return 0;
+}
+
+int sceIoDelDrv(const char *name) {
+	if (!g_hostDrv || strcmp(name, "host") != 0) return -1;
+	if (g_hostDrv->funcs->IoExit) g_hostDrv->funcs->IoExit(&g_hostDrvArg);
+	g_hostDrv = NULL;
+	return 0;
+}
+
+/* The path after "host0:", or NULL if file is not a host0: path for the driver. */
+static const char *drv_path(const char *file) {
+	return g_hostDrv && strncmp(file, "host0:", 6) == 0 ? file + 6 : NULL;
+}
+
+static int drv_alloc(int flags) {
+	pthread_mutex_lock(&g_drvLock);
+	for (int i = 0; i < DRV_FILES; i++) {
+		if (!g_drvFileUsed[i]) {
+			g_drvFileUsed[i] = 1;
+			memset(&g_drvFiles[i], 0, sizeof(g_drvFiles[i]));
+			g_drvFiles[i].flags = (u32)flags;
+			g_drvFiles[i].drv = &g_hostDrvArg;
+			pthread_mutex_unlock(&g_drvLock);
+			return i;
+		}
+	}
+	pthread_mutex_unlock(&g_drvLock);
+	return -1;
+}
+
+static void drv_free(int i) {
+	pthread_mutex_lock(&g_drvLock);
+	g_drvFileUsed[i] = 0;
+	pthread_mutex_unlock(&g_drvLock);
+}
+
+static PspIoDrvFileArg *drv_file(SceUID fd) {
+	const int i = fd - DRV_FD_BASE;
+	return fd >= DRV_FD_BASE && i < DRV_FILES && g_drvFileUsed[i] ? &g_drvFiles[i] : NULL;
+}
 
 SceUID sceIoOpen(const char *file, int flags, int mode) {
+	const char *dp = drv_path(file);
+	if (dp) {
+		const int i = drv_alloc(flags);
+		if (i < 0) return (int)0x80010018;  /* EMFILE */
+		const int r = g_hostDrv->funcs->IoOpen(&g_drvFiles[i], (char *)dp, flags, mode);
+		if (r < 0) {
+			drv_free(i);
+			return r;
+		}
+		return DRV_FD_BASE + i;
+	}
 	if (strncmp(file, "host0:/", 7) != 0) return -1;
 	const char *root = getenv("PNOU_SIM_HOST0");
 	char path[512];
@@ -207,9 +279,80 @@ SceUID sceIoOpen(const char *file, int flags, int mode) {
 	return open(path, f, 0644);
 }
 
-int sceIoRead(SceUID fd, void *data, SceSize size) { return (int)read(fd, data, size); }
-int sceIoWrite(SceUID fd, const void *data, SceSize size) { return (int)write(fd, data, size); }
-int sceIoClose(SceUID fd) { return close(fd); }
+int sceIoRead(SceUID fd, void *data, SceSize size) {
+	PspIoDrvFileArg *a = drv_file(fd);
+	if (a) return g_hostDrv->funcs->IoRead(a, data, (int)size);
+	return (int)read(fd, data, size);
+}
+
+int sceIoWrite(SceUID fd, const void *data, SceSize size) {
+	PspIoDrvFileArg *a = drv_file(fd);
+	if (a) return g_hostDrv->funcs->IoWrite(a, data, (int)size);
+	return (int)write(fd, data, size);
+}
+
+int sceIoClose(SceUID fd) {
+	PspIoDrvFileArg *a = drv_file(fd);
+	if (a) {
+		const int r = g_hostDrv->funcs->IoClose(a);
+		if (r >= 0) drv_free(fd - DRV_FD_BASE);
+		return r;
+	}
+	return close(fd);
+}
+
+SceOff sceIoLseek(SceUID fd, SceOff offset, int whence) {
+	PspIoDrvFileArg *a = drv_file(fd);
+	if (a) return g_hostDrv->funcs->IoLseek(a, offset, whence);
+	return lseek(fd, offset, whence);
+}
+
+SceUID sceIoDopen(const char *dirname) {
+	const char *dp = drv_path(dirname);
+	if (!dp) return -1;
+	const int i = drv_alloc(0);
+	if (i < 0) return (int)0x80010018;
+	const int r = g_hostDrv->funcs->IoDopen(&g_drvFiles[i], dp);
+	if (r < 0) {
+		drv_free(i);
+		return r;
+	}
+	return DRV_FD_BASE + i;
+}
+
+int sceIoDread(SceUID fd, SceIoDirent *dir) {
+	PspIoDrvFileArg *a = drv_file(fd);
+	return a ? g_hostDrv->funcs->IoDread(a, dir) : -1;
+}
+
+int sceIoDclose(SceUID fd) {
+	PspIoDrvFileArg *a = drv_file(fd);
+	if (!a) return -1;
+	const int r = g_hostDrv->funcs->IoDclose(a);
+	if (r >= 0) drv_free(fd - DRV_FD_BASE);
+	return r;
+}
+
+/* The calls on a path use a file arg that lives only for the call, as on the PSP. */
+#define DRV_PATH_CALL(file, call) do { \
+		const char *dp = drv_path(file); \
+		if (!dp) return -1; \
+		PspIoDrvFileArg a; \
+		memset(&a, 0, sizeof(a)); \
+		a.drv = &g_hostDrvArg; \
+		return g_hostDrv->funcs->call; \
+	} while (0)
+
+int sceIoGetstat(const char *file, SceIoStat *stat) { DRV_PATH_CALL(file, IoGetstat(&a, dp, stat)); }
+int sceIoRemove(const char *file) { DRV_PATH_CALL(file, IoRemove(&a, dp)); }
+int sceIoMkdir(const char *dir, SceMode mode) { DRV_PATH_CALL(dir, IoMkdir(&a, dp, mode)); }
+int sceIoRmdir(const char *path) { DRV_PATH_CALL(path, IoRmdir(&a, dp)); }
+
+int sceIoRename(const char *oldname, const char *newname) {
+	const char *dn = drv_path(newname);
+	const char *nn = dn ? dn : newname;  /* The PSP gives the new name with or without the device. */
+	DRV_PATH_CALL(oldname, IoRename(&a, dp, nn));
+}
 
 int sceRtcGetCurrentTick(u64 *tick) {
 	struct timespec ts;
@@ -250,6 +393,7 @@ int sctrlKernelLoadExecVSHMs2(const char *file, struct SceKernelLoadExecVSHParam
 int sceUtilityLoadNetModule(int module) { return 0; }
 int sceUtilityUnloadNetModule(int module) { return 0; }
 
+#ifndef PNOU_SIM_AGENT
 /* ---- module start ---- */
 
 int link_module_start(SceSize args, void *argp);
@@ -270,3 +414,4 @@ __attribute__((constructor)) void sim_start_modules(void) {
 	}
 	fprintf(stderr, "sim: no session after 3 s\n");
 }
+#endif

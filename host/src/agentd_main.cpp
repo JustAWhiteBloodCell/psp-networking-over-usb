@@ -1,0 +1,108 @@
+// pnou-agentd: the host side of the dev agent (component D, DOC-66).
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <poll.h>
+#include <string>
+#include <vector>
+
+#include "agent_server.h"
+#include "link.h"
+#include "link_usb.h"
+#include "log.h"
+
+static volatile sig_atomic_t g_stop = 0;
+static void on_signal(int) { g_stop = 1; }
+
+static void usage() {
+	fprintf(stderr,
+		"usage: pnou-agentd [options]\n"
+		"  --link <spec>      usb                (the dev agent USB device, AGT-02; default)\n"
+		"                     tcp-listen:<port>  (the simulated agent, tests/sim)\n"
+		"  --root <dir>       the folder that the PSP sees as host0:/ (default: .)\n"
+		"  --pid <hex>        USB PID for --link usb (default %04x)\n"
+		"  --device <b>:<a>   USB bus and address for --link usb (default: first found)\n"
+		"  --log <level>      error, warn, info, debug, trace (default info)\n", PNOU_AGENT_PID);
+}
+
+int main(int argc, char **argv) {
+	std::string linkSpec = "usb";
+	std::string root = ".";
+	UsbLinkOptions usb;
+	usb.pid = PNOU_AGENT_PID;
+	for (int i = 1; i < argc; i++) {
+		const std::string a = argv[i];
+		auto value = [&]() -> std::string {
+			if (i + 1 >= argc) {
+				fprintf(stderr, "%s needs a value\n", a.c_str());
+				exit(2);
+			}
+			return argv[++i];
+		};
+		if (a == "--link") {
+			linkSpec = value();
+		} else if (a == "--root") {
+			root = value();
+		} else if (a == "--log") {
+			LogLevel lvl;
+			if (!log_parse_level(value().c_str(), &lvl)) { fprintf(stderr, "bad --log\n"); return 2; }
+			log_set_level(lvl);
+		} else if (a == "--pid") {
+			char *end = nullptr;
+			const std::string v = value();
+			const unsigned long pid = strtoul(v.c_str(), &end, 16);
+			if (v.empty() || *end || pid == 0 || pid > 0xFFFF || pid == 0x01C9) { fprintf(stderr, "bad --pid\n"); return 2; }
+			usb.pid = (uint16_t)pid;
+		} else if (a == "--device") {
+			if (sscanf(value().c_str(), "%d:%d", &usb.bus, &usb.address) != 2) { fprintf(stderr, "bad --device\n"); return 2; }
+		} else if (a == "-h" || a == "--help") {
+			usage();
+			return 0;
+		} else {
+			fprintf(stderr, "unknown option %s\n", a.c_str());
+			usage();
+			return 2;
+		}
+	}
+
+	signal(SIGINT, on_signal);
+	signal(SIGTERM, on_signal);
+	signal(SIGPIPE, SIG_IGN);
+
+	std::string error;
+	std::unique_ptr<Link> link = make_link(linkSpec, usb, &error);
+	if (!link) {
+		fprintf(stderr, "pnou-agentd: %s\n", error.c_str());
+		return 1;
+	}
+	link->setMaxPayload(PNOU_NATIVE_PAYLOAD);
+	AgentServer server(link.get(), root);
+	bool linkWentDown = false;
+	link->onDown = [&] { linkWentDown = true; };
+
+	LOGI("pnou-agentd: link %s, host0: = %s", link->describe().c_str(), root.c_str());
+	std::vector<Message> msgs;
+	while (!g_stop) {
+		const int tickMs = link->tick();
+		std::vector<pollfd> fds;
+		if (link->pollFd() >= 0) fds.push_back({ link->pollFd(), link->pollEvents(), 0 });
+		const int n = poll(fds.data(), fds.size(), tickMs);
+		if (n < 0 && errno != EINTR) {
+			LOGE("poll: %s", strerror(errno));
+			break;
+		}
+		if (n > 0 && !fds.empty() && fds[0].revents) {
+			msgs.clear();
+			link->onReady(fds[0].revents, &msgs);
+			for (const Message &m : msgs) server.handle(m);
+		}
+		if (linkWentDown) {
+			linkWentDown = false;
+			server.onLinkDown();
+		}
+	}
+	LOGI("pnou-agentd: stopped");
+	return 0;
+}

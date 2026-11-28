@@ -1,0 +1,201 @@
+# DOC-66: Dev agent
+
+Status: PROTOTYPE. Phase 1 is done in the host simulation (L2s, `tests/wire/test_agent_sim.py`).
+It has not run on a PSP (section 10).
+
+## 1. Purpose
+
+The dev agent replaces PSPLINK in the development loop (DOC-65). It is a
+resident PSP kernel module. The CFW loads it at boot. Thus, the operator does
+not start PSPLINK by hand after each restart.
+
+The agent gives the same functions to the loop as PSPLINK (DOC-65 section 2):
+
+| Function                       | PSPLINK                         | Dev agent                                      |
+|--------------------------------|---------------------------------|------------------------------------------------|
+| PSP reads host files           | usbhostfs `host0:/`             | `host0:/` I/O driver (section 5)               |
+| Load, start, stop, unload      | pspsh `ldstart`, `modstun`      | MOD messages (section 6)                       |
+| Return to a clean state        | pspsh `reset`                   | RESET message (section 7)                      |
+| Byte stream PSP to host        | async channels                  | CHAN messages (section 8). B-k uses channel 5. |
+| PSP stdout                     | async channel 2                 | LOG messages                                   |
+| Crash report                   | PSPLINK exception handler       | EXC message (phase 5)                          |
+| Debugger                       | usbgdb                          | None. Use PSPLINK for gdb.                     |
+
+PSPLINK stays available. The harness can use the agent or PSPLINK (DEV-50).
+
+Note: DEC-15 rejected a dev agent in the psp-nou USB driver. The link then
+stops when B reloads. The dev agent is a separate module. B-k does not own USB
+in agent mode. Thus, the link stays up when B reloads (DEC-26).
+
+## 2. Parts
+
+| ID | Name            | Runs on    | Function                                                          |
+|----|-----------------|------------|-------------------------------------------------------------------|
+| G  | pnou_agent.prx  | PSP kernel | USB device, `host0:` driver, module commands, channels, reset.   |
+| D  | pnou-agentd     | Host, C++  | USB host side. Serves a host folder as `host0:`. Command port. Channel ports. |
+| G1 | runner EBOOT    | PSP user   | An empty game. It gives the test modules game mode (section 7).   |
+
+The parts of the psp-nou host code that D uses again:
+
+1. The message header and the stream split of DOC-10 (`wire.cpp`).
+2. The USB link (`link_usb.cpp`) with the agent PID, and the TCP links for the simulation.
+
+The PSP USB driver of G is the B1n driver (`backend_native.c`). G compiles it
+with its own PID and driver name (AGT-02).
+
+## 3. Boot and safety
+
+| ID     | Requirement                                                                                      |
+|--------|--------------------------------------------------------------------------------------------------|
+| AGT-01 | G must be a kernel module. The CFW must load it from `seplugins/vsh.txt` and from `seplugins/game.txt` (PRO). |
+| AGT-02 | G must use VID 0x054C and PID `PNOU_AGENT_PID` (0x01CA). The driver name must be `PnouAgentDriver`. |
+| AGT-03 | If the L trigger is down at module start, G must not start. It must return an error from `module_start`. |
+| AGT-04 | If the `host` I/O driver is already added (PSPLINK), G must not start.                          |
+| AGT-05 | G must not write to the PSP storage. Writes to `host0:` go to the host folder.                    |
+| AGT-06 | G must not stop the boot. `module_start` must return in 100 ms or less. G does its work in its own threads. |
+
+Caution: A fault in a boot plugin can stop each boot. To recover, hold R at
+power-on. The PRO recovery menu can disable plugins. AGT-03 is a second method.
+
+Note on AGT-01: A LoadExec unloads all kernel plugins. `game.txt` loads G again
+in the new game. Thus, the agent is present in the XMB and in each game.
+
+## 4. Protocol
+
+G and D use the message header of DOC-10 section 3 (magic, version 1, type,
+flags, seq, length). The types are in the range 0x40 to 0x6F. PING (0x02),
+BYE (0x03) and LOG (0x06) are the same as in DOC-10.
+
+Both sides send requests. Each side gives seq values to its own requests. A
+reply has bit 7 of the type set and the seq of its request.
+
+| Type | Name        | Direction    | Reply | Request payload                               | Reply payload            |
+|------|-------------|--------------|-------|-----------------------------------------------|--------------------------|
+| 0x40 | A_HELLO     | PSP to host  | Yes   | `pnou_agent_hello`                            | `pnou_agent_hello_reply` |
+| 0x41 | IO_OPEN     | PSP to host  | Yes   | u32 flags, u32 mode, path                     | ret = handle             |
+| 0x42 | IO_CLOSE    | PSP to host  | Yes   | u32 handle                                    | ret                      |
+| 0x43 | IO_READ     | PSP to host  | Yes   | u32 handle, u32 len                           | ret = count, data        |
+| 0x44 | IO_WRITE    | PSP to host  | Yes   | u32 handle, data                              | ret = count              |
+| 0x45 | IO_LSEEK    | PSP to host  | Yes   | u32 handle, u32 whence, s64 offset            | ret, s64 position        |
+| 0x46 | IO_DOPEN    | PSP to host  | Yes   | path                                          | ret = handle             |
+| 0x47 | IO_DREAD    | PSP to host  | Yes   | u32 handle                                    | ret (1 entry, 0 end), `pnou_agent_stat`, name |
+| 0x48 | IO_DCLOSE   | PSP to host  | Yes   | u32 handle                                    | ret                      |
+| 0x49 | IO_GETSTAT  | PSP to host  | Yes   | path                                          | ret, `pnou_agent_stat`   |
+| 0x4A | IO_REMOVE   | PSP to host  | Yes   | path                                          | ret                      |
+| 0x4B | IO_MKDIR    | PSP to host  | Yes   | u32 mode, path                                | ret                      |
+| 0x4C | IO_RMDIR    | PSP to host  | Yes   | path                                          | ret                      |
+| 0x4D | IO_RENAME   | PSP to host  | Yes   | old path, NUL, new path                       | ret                      |
+| 0x50 | CHAN_DATA   | Both         | No    | u32 channel, data                             | -                        |
+| 0x51 | CHAN_CREDIT | Both         | No    | u32 channel, u32 bytes                        | -                        |
+| 0x58 | MOD_LDSTART | Host to PSP  | Yes   | `pnou_agent_ldstart`                          | ret = UID, s32 status    |
+| 0x59 | MOD_STUN    | Host to PSP  | Yes   | u32 UID (0: use name), name[32]               | ret, s32 status          |
+| 0x5A | MOD_LIST    | Host to PSP  | Yes   | none                                          | ret = count, {u32 UID, name[32]} each |
+| 0x5B | A_RESET     | Host to PSP  | Yes   | `pnou_ctl_req` (DOC-10 section 10), op 0 = runner | ret                  |
+| 0x5C | EXC         | PSP to host  | No    | exception report (phase 5)                    | -                        |
+
+Each reply starts with s32 `ret`. A negative `ret` is a PSP error code. The I/O
+error codes are `0x80010000 | errno`, with the PSP (newlib) errno numbers.
+
+| ID     | Requirement                                                                                      |
+|--------|--------------------------------------------------------------------------------------------------|
+| AGT-10 | G must send A_HELLO each 1 s until a reply arrives. Then it must send PING each 1 s.             |
+| AGT-11 | 3 PINGs with no reply mean link loss. All waiting I/O calls must then return 0x80010005 (EIO).  |
+| AGT-12 | A path in the protocol is the part after `host0:`, with the leading `/`. It must have fewer than 256 bytes. |
+| AGT-13 | D must translate host errno values to PSP errno values. ENAMETOOLONG is 91 and ENOTEMPTY is 90 on the PSP. |
+| AGT-14 | The payload of IO_READ and IO_WRITE must not be more than `max_payload - 16`. G must split larger calls. |
+
+## 5. host0: I/O driver
+
+G adds the I/O driver `host` with `sceIoAddDrv`. The PSP then gives `host0:` to
+it. Each driver function sends one IO request and waits for its reply.
+
+| ID     | Requirement                                                                                      |
+|--------|--------------------------------------------------------------------------------------------------|
+| AGT-20 | G must implement IoOpen, IoClose, IoRead, IoWrite, IoLseek, IoDopen, IoDread, IoDclose, IoGetstat, IoRemove, IoMkdir, IoRmdir and IoRename. The other functions must return 0x80020323 (not supported). |
+| AGT-21 | While no session is up, each driver function must return 0x80010005 (EIO) at once. It must not wait. |
+| AGT-22 | One I/O call at a time must be on the link. A lock in G does this.                               |
+| AGT-23 | D must give access only to files in its root folder (`--root`). It must refuse `..` and links out of the root with EACCES. |
+| AGT-24 | D must close all open handles of a session when the session ends.                                |
+| AGT-25 | The driver functions must not run in the G receive thread. The receive thread only gives replies to the waiting call. |
+
+Note on AGT-25: MOD_LDSTART loads a module from `host0:`. The load calls the
+driver. If the receive thread did the load, it could not receive the replies.
+Thus, G does the host commands in a work thread.
+
+## 6. Module commands
+
+| ID     | Requirement                                                                                      |
+|--------|--------------------------------------------------------------------------------------------------|
+| AGT-30 | MOD_LDSTART must load the module with `sceKernelLoadModule` and start it with `sceKernelStartModule`, with the arguments of the request. |
+| AGT-31 | MOD_STUN must stop the module, then unload it. A name selects the module when UID is 0.          |
+| AGT-32 | G must do one host command at a time, in its work thread.                                        |
+| AGT-33 | A command must not wait more than 10 s for the module start or stop. Then it must reply with 0x800200CB (timeout). |
+
+## 7. Reset and game mode
+
+The XMB has less user memory than a game. The network utility modules need game
+mode (Q-15). Thus, the test modules run in the runner EBOOT, not in the XMB.
+
+| ID     | Requirement                                                                                      |
+|--------|--------------------------------------------------------------------------------------------------|
+| AGT-40 | A_RESET op 0 must start the runner EBOOT with LoadExec. The path comes from the G start argument. Default: `ms0:/PSP/GAME/PNOURUN/EBOOT.PBP`. |
+| AGT-41 | A_RESET ops 1 to 3 must do the CTL operations of DOC-10 section 10. WIRE-93 and WIRE-94 apply.   |
+| AGT-42 | The runner EBOOT must do nothing. It must exit when the operator pushes HOME.                     |
+| AGT-43 | A_HELLO must tell if G runs in the XMB or in a game (`sceKernelInitKeyConfig`).                   |
+
+## 8. Channels
+
+A channel is a byte stream between a PSP module and a TCP port on the host. B-k
+uses channel 5 for the psp-nou messages (backend `agent`, DEV-51).
+
+| ID     | Requirement                                                                                      |
+|--------|--------------------------------------------------------------------------------------------------|
+| AGT-50 | G must export the library `PnouAgent` with `pnouAgentChanOpen`, `pnouAgentChanClose`, `pnouAgentChanRead` and `pnouAgentChanWrite`. |
+| AGT-51 | D must forward channel N to TCP port `<base> + N` on 127.0.0.1. The default base is 10100.      |
+| AGT-52 | Each side must send CHAN_DATA only within the credit of the other side. The start credit is the receive buffer size in A_HELLO. |
+| AGT-53 | G must give channel data to the module in order, with no loss.                                   |
+
+## 9. Host command port and harness
+
+D listens on 127.0.0.1 port `<base>`. Each command is one text line. Each answer
+is text lines, then a line `.`. The commands and answers use the pspsh text, so
+the harness can use the agent or PSPLINK with the same checks.
+
+| Command                      | Answer (example)                                               |
+|------------------------------|----------------------------------------------------------------|
+| `ldstart <path> [args]`      | `Load/Start host0:/tests/cap_pure.prx UID: 0x0494841D Name: pnou_test_pure` |
+| `modstun <uid or @name>`     | `Module Stop/Unload 0x00000000/0x0494841D Status 0x00000000`   |
+| `modlist`                    | One line for each module: UID and name.                        |
+| `reset [runner\|exit-vsh\|cold-reset\|loadexec <path>]` | `OK`, or `ERROR: <reason>`              |
+| `status`                     | Session state, PSP firmware, XMB or game.                      |
+
+`tools/pnou_agent.py` is the command client.
+
+| ID     | Requirement                                                                                      |
+|--------|--------------------------------------------------------------------------------------------------|
+| DEV-50 | The harness must accept `--via psplink` (default) and `--via agent`. With `agent`, it must start D, not usbhostfs_pc, and use `tools/pnou_agent.py`, not pspsh. |
+| DEV-51 | B-k must accept `link=agent`. Then it must use channel 5 of G (AGT-50). The rules of PSPLINK mode apply (DEV-06, DEV-07, DEV-09). |
+| DEV-52 | In agent mode, `pnou-harness reset` must send `reset runner` and wait for a new A_HELLO.          |
+
+## 10. Phases
+
+| Phase | Content                                                                                  | Test                          |
+|-------|------------------------------------------------------------------------------------------|-------------------------------|
+| 1     | Protocol header. G: link, A_HELLO, PING, `host0:` driver. D: file server.                | L2s: G in the simulation, D over TCP. |
+| 2     | MOD commands. Command port. `pnou_agent.py`. Harness `--via agent`.                      | L2s, then L3 from the XMB.    |
+| 3     | Channels. B-k backend `agent`.                                                           | L2s with cap_tcp, then L3.    |
+| 4     | Boot from `vsh.txt` and `game.txt`. AGT-03. Runner EBOOT. A_RESET.                       | L3: power cycle, reset loop.  |
+| 5     | Exception report.                                                                        | L3 with a test fault module.  |
+
+Each phase ends with a commit. Until phase 4 passes on the PSP, PSPLINK stays the default (DEV-50).
+
+Phase 1 status (2026-11-27):
+
+| Item | Status |
+|------|--------|
+| `proto/pnou_agent.h` | Done. Size checks in C, C++ and psp-gcc. |
+| G: link, A_HELLO, PING, link loss, `host0:` driver (`psp/agent/`) | Done. Builds with psp-gcc: 9 KiB code, 97 KiB bss (RISK-16). |
+| D: `pnou-agentd`, file server, root check (AGT-23) | Done. |
+| L2s: 30 file checks and a link-loss test, also with ASan and UBSan | Pass. |
+| L3 on a PSP | Not done. G cannot load under PSPLINK (AGT-04). It needs the boot entry of phase 4, or a manual `vsh.txt` line. |
+| IoIoctl and IoDevctl | Not supported. G writes the first 16 calls to the host log. The module loader can need some. Find them in the first L3 run. |

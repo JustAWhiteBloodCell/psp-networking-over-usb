@@ -92,7 +92,7 @@ enum pnou_ctl_op {
 
 /* LOG levels and sources (WIRE-71). */
 enum pnou_log_level  { PNOU_LOG_ERROR = 0, PNOU_LOG_WARN = 1, PNOU_LOG_INFO = 2, PNOU_LOG_DEBUG = 3 };
-enum pnou_log_source { PNOU_SRC_B = 0, PNOU_SRC_A = 1, PNOU_SRC_TEST = 2 };
+enum pnou_log_source { PNOU_SRC_B = 0, PNOU_SRC_A = 1, PNOU_SRC_TEST = 2, PNOU_SRC_AGENT = 3 };
 
 /* PSP errno values used directly by the protocol (DOC-50 section 5). */
 #define PNOU_EINTR            4
