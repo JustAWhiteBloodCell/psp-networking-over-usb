@@ -49,7 +49,7 @@
 | RISK-13 | The firmware pspnet.prx exports about 104 sceNet functions (BPF, interface config). The PPSSPP table and B-u have 8. | A game that imports one of the others gets an unresolved import (0x8002013A). | `tools/check_nids.py` lists them. Add stubs when a game needs one. |
 | RISK-14 | A restores the first 4 words of each hooked function at module stop (DEV-20). If another plugin hooked the same function after A, its hook is lost. | That plugin stops working until the next boot. | Unload A only in the dev loop. |
 | RISK-15 | The B-k and B-u code has run only in the host simulation (L2s). | Faults in USB, PSPLINK, kernel calls and module loading are not found yet. | L3 on the PSP (DOC-65). |
-| RISK-16 | The dev agent (G) is resident with 97 KiB of kernel buffers. B-k adds 86 KiB when it loads. | Kernel memory runs out in some games. B-k does not start. | Measure the free kernel memory with G (Q-13). Share the B1n buffers with G, or reduce AGENT_PAYLOAD to 8 KiB. |
+| RISK-16 | The dev agent (G) is resident with 110 KiB of kernel buffers. B-k adds 86 KiB when it loads. | Kernel memory runs out in some games. B-k does not start. | Measure the free kernel memory with G (Q-13). Share the B1n buffers with G, or reduce AGENT_PAYLOAD to 8 KiB. |
 | RISK-09 | USB latency (about 0.25 ms to 1 ms for each round trip) is higher than real WLAN calls.    | Games that do many small calls are slow.   | Measure (TEST-47). Batch calls later if necessary.                        |
 
 ## 3. Open questions

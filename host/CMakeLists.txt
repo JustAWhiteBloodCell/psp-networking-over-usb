@@ -31,7 +31,7 @@ add_executable(psp-nou-host src/main.cpp)
 target_link_libraries(psp-nou-host PRIVATE pnou_core)
 
 # The host side of the dev agent (component D, DOC-66).
-add_executable(pnou-agentd src/agentd_main.cpp src/agent_server.cpp)
+add_executable(pnou-agentd src/agentd_main.cpp src/agent_server.cpp src/agent_commands.cpp)
 target_link_libraries(pnou-agentd PRIVATE pnou_core)
 target_compile_options(pnou-agentd PRIVATE -Wall -Wextra -Wno-unused-parameter)
 

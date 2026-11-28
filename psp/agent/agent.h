@@ -25,6 +25,19 @@ int agent_call(u8 type, const void *p1, u32 l1, const void *p2, u32 l2, void *re
 /* Text to the host log (LOG, source PNOU_SRC_TEST + 1 = agent). */
 void agent_log(const char *text);
 
+/* Sends one message (main.c). Returns 0, or <0 if the link is down. */
+int agent_send(u8 type, u32 seq, const void *p1, u32 l1, const void *p2, u32 l2);
+/* Ends the session (the waiting call gets PNOU_A_EIO). */
+void agent_session_down(void);
+
+/* cmd.c: the host commands (sections 6 and 7) in the work thread. */
+int agent_cmd_init(SceSize args, const void *argp);
+void agent_cmd_exit(void);
+/* Gives a host command to the work thread, or replies EBUSY (AGT-32). Called by the rx thread. */
+int agent_cmd_post(const pnou_hdr *h, const u8 *payload);
+/* The PNOU_HELLO_F_CTL_* bits of the A_RESET ops in this build (AGT-41). */
+u32 agent_cmd_reset_flags(void);
+
 /* io.c: the host0: driver (section 5). */
 int agent_io_init(void);
 void agent_io_exit(void);

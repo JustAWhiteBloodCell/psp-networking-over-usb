@@ -5,8 +5,8 @@
  *   rx    reads the link, splits messages (WIRE-70), gives replies to the waiting call (AGT-25)
  *   alive sends A_HELLO each 1 s until a session starts, then PING each 1 s (AGT-10, AGT-11)
  *
- * Phase 1: the link, the session and the host0: driver (io.c). The host commands (MOD_*, A_RESET)
- * get PNOU_A_ENOTSUP until phase 2.
+ *   work  does the host commands (cmd.c, AGT-32)
+ * The host0: driver is in io.c.
  */
 #include <pspkernel.h>
 #include <stdint.h>
@@ -65,7 +65,10 @@ static u32 next_seq(void) {
 	return s;
 }
 
-static int send_msg(u8 type, u32 seq, const void *p1, u32 l1, const void *p2, u32 l2) {
+int agent_send(u8 type, u32 seq, const void *p1, u32 l1, const void *p2, u32 l2);
+#define send_msg agent_send
+
+int agent_send(u8 type, u32 seq, const void *p1, u32 l1, const void *p2, u32 l2) {
 	if (PNOU_HDR_SIZE + l1 + l2 > TX_BUF) return -1;
 	lock(g_txLock);
 	pnou_hdr h;
@@ -93,7 +96,7 @@ void agent_log(const char *text) {
 }
 
 /* The waiting call gets PNOU_A_EIO (AGT-11). */
-static void session_down(void) {
+void agent_session_down(void) {
 	lock(g_lock);
 	g_sessionUp = 0;
 	if (g_call.waiting) {
@@ -165,7 +168,7 @@ static void on_message(const pnou_hdr *h, const u8 *payload) {
 		return;
 	}
 	if (type == PNOU_BYE) {
-		session_down();
+		agent_session_down();
 		return;
 	}
 	if (type & PNOU_TYPE_REPLY) {
@@ -181,9 +184,8 @@ static void on_message(const pnou_hdr *h, const u8 *payload) {
 		unlock(g_lock);
 		return;
 	}
-	if (type >= PNOU_MOD_LDSTART && type <= PNOU_A_RESET) {
-		const int32_t ret = PNOU_A_ENOTSUP;  /* phase 2 */
-		send_msg(type | PNOU_TYPE_REPLY, h->seq, &ret, sizeof(ret), NULL, 0);
+	if (type >= PNOU_MOD_LDSTART && type <= PNOU_A_RESET && g_sessionUp) {
+		agent_cmd_post(h, payload);
 	}
 }
 
@@ -211,7 +213,7 @@ static int rx_thread(SceSize args, void *argp) {
 	while (g_running) {
 		const int n = g_be->read(g_rx + g_rxLen, RX_BUF - g_rxLen, 100000);
 		if (n < 0) {
-			if (g_sessionUp) session_down();  /* detach */
+			if (g_sessionUp) agent_session_down();  /* detach */
 			g_rxLen = 0;
 			sceKernelDelayThread(100000);
 			continue;
@@ -240,14 +242,14 @@ static int alive_thread(SceSize args, void *argp) {
 			hello.max_version = PNOU_AGENT_VERSION;
 			hello.max_payload = AGENT_PAYLOAD;
 			hello.firmware = (u32)sceKernelDevkitVersion();
-			hello.flags = game_mode() ? PNOU_A_HELLO_F_GAME : 0;
+			hello.flags = (game_mode() ? PNOU_A_HELLO_F_GAME : 0) | agent_cmd_reset_flags();
 			g_helloSeq = next_seq();
 			if (send_msg(PNOU_A_HELLO, g_helloSeq, &hello, sizeof(hello), NULL, 0) < 0) {
 				sceKernelDelayThread(100000);  /* not attached yet: try again soon */
 				continue;
 			}
 		} else if (g_pingsUnanswered >= PING_LIMIT) {
-			session_down();  /* AGT-11 */
+			agent_session_down();  /* AGT-11 */
 		} else {
 			u8 opaque[8] = { 'p', 'n', 'o', 'u', 'a', 'g', 'n', 't' };
 			g_pingsUnanswered++;
@@ -288,7 +290,7 @@ static void stop_all(void) {
 	t = 2000000;
 	if (g_aliveThread >= 0) sceKernelWaitThreadEnd(g_aliveThread, &t);
 	g_rxThread = g_aliveThread = -1;
-	session_down();
+	agent_session_down();
 	agent_io_exit();
 	g_be->close();
 	if (g_callDone >= 0) sceKernelDeleteSema(g_callDone);
@@ -315,7 +317,7 @@ int module_start(SceSize args, void *argp) {
 		stop_all();
 		return 1;
 	}
-	if (agent_io_init() < 0) {
+	if (agent_io_init() < 0 || agent_cmd_init(args, argp) < 0) {
 		stop_all();
 		return 1;
 	}

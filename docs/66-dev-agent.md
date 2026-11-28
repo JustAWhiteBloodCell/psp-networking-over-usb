@@ -1,7 +1,7 @@
 # DOC-66: Dev agent
 
-Status: PROTOTYPE. Phase 1 is done in the host simulation (L2s, `tests/wire/test_agent_sim.py`).
-It has not run on a PSP (section 10).
+Status: PROTOTYPE. Phases 1 and 2 are done in the host simulation (L2s, `tests/wire/test_agent_sim.py`).
+They have not run on a PSP (section 10).
 
 ## 1. Purpose
 
@@ -87,8 +87,8 @@ reply has bit 7 of the type set and the seq of its request.
 | 0x4D | IO_RENAME   | PSP to host  | Yes   | old path, NUL, new path                       | ret                      |
 | 0x50 | CHAN_DATA   | Both         | No    | u32 channel, data                             | -                        |
 | 0x51 | CHAN_CREDIT | Both         | No    | u32 channel, u32 bytes                        | -                        |
-| 0x58 | MOD_LDSTART | Host to PSP  | Yes   | `pnou_agent_ldstart`                          | ret = UID, s32 status    |
-| 0x59 | MOD_STUN    | Host to PSP  | Yes   | u32 UID (0: use name), name[32]               | ret, s32 status          |
+| 0x58 | MOD_LDSTART | Host to PSP  | Yes   | `pnou_mod_ldstart`, then the start arguments  | `pnou_mod_reply`: ret = UID |
+| 0x59 | MOD_STUN    | Host to PSP  | Yes   | u32 UID (0: use name), name[32]               | `pnou_mod_reply`: ret = unload result |
 | 0x5A | MOD_LIST    | Host to PSP  | Yes   | none                                          | ret = count, {u32 UID, name[32]} each |
 | 0x5B | A_RESET     | Host to PSP  | Yes   | `pnou_ctl_req` (DOC-10 section 10), op 0 = runner | ret                  |
 | 0x5C | EXC         | PSP to host  | No    | exception report (phase 5)                    | -                        |
@@ -128,8 +128,10 @@ Thus, G does the host commands in a work thread.
 |--------|--------------------------------------------------------------------------------------------------|
 | AGT-30 | MOD_LDSTART must load the module with `sceKernelLoadModule` and start it with `sceKernelStartModule`, with the arguments of the request. |
 | AGT-31 | MOD_STUN must stop the module, then unload it. A name selects the module when UID is 0.          |
-| AGT-32 | G must do one host command at a time, in its work thread.                                        |
-| AGT-33 | A command must not wait more than 10 s for the module start or stop. Then it must reply with 0x800200CB (timeout). |
+| AGT-32 | G must do one host command at a time, in its work thread. A command that arrives while one runs gets EBUSY. D must queue the commands of all clients and send one at a time. |
+| AGT-33 | D must wait 10 s or less for the reply to a command. Then it must tell the client that the command timed out. G has no time limit: a module start that does not return keeps the work thread. Then the harness does a reset (DEV-11). |
+| AGT-34 | MOD_LDSTART must give the start arguments as PSPLINK does: the path, then each argument, each with a NUL. If the start fails, G must unload the module. |
+| AGT-35 | G must make the work thread free before it sends the reply. The next command can arrive at once after the reply. |
 
 ## 7. Reset and game mode
 
@@ -167,7 +169,10 @@ the harness can use the agent or PSPLINK with the same checks.
 | `modstun <uid or @name>`     | `Module Stop/Unload 0x00000000/0x0494841D Status 0x00000000`   |
 | `modlist`                    | One line for each module: UID and name.                        |
 | `reset [runner\|exit-vsh\|cold-reset\|loadexec <path>]` | `OK`, or `ERROR: <reason>`              |
-| `status`                     | Session state, PSP firmware, XMB or game.                      |
+| `status`                     | `session=1 firmware=06060010 mode=game reset=runner,loadexec,exit-vsh,cold-reset handles=0` |
+
+A failed command gives one line that starts with `ERROR:`. Examples: `ERROR: no session`,
+`ERROR: Load/Start <path> failed: 0x80010002`, `ERROR: Invalid argument @name (0x8002012E)`.
 
 `tools/pnou_agent.py` is the command client.
 
@@ -199,3 +204,14 @@ Phase 1 status (2026-11-27):
 | L2s: 30 file checks and a link-loss test, also with ASan and UBSan | Pass. |
 | L3 on a PSP | Not done. G cannot load under PSPLINK (AGT-04). It needs the boot entry of phase 4, or a manual `vsh.txt` line. |
 | IoIoctl and IoDevctl | Not supported. G writes the first 16 calls to the host log. The module loader can need some. Find them in the first L3 run. |
+
+Phase 2 status (2026-11-27):
+
+| Item | Status |
+|------|--------|
+| G: work thread, MOD_LDSTART, MOD_STUN, MOD_LIST, A_RESET (`psp/agent/cmd.c`, `ctl.c` of B-k) | Done. 12.5 KiB code, 110 KiB bss. |
+| D: command port, request time limit, command queue (`host/src/agent_commands.cpp`) | Done. |
+| `tools/pnou_agent.py` | Done. |
+| Harness `--via agent` (DEV-50, DEV-52) | Done for `up`, `reset`, and `run` or `gen-expected` with `--target psp-wlan`. `--target psp-nou` needs phase 3. |
+| L2s: commands, errors, queue, reset, harness reset | Pass, also with ASan and UBSan. The sim loads fake modules (`tests/sim/sim_modules.c`) through `host0:`. |
+| L3 on a PSP | Not done (see phase 1). |

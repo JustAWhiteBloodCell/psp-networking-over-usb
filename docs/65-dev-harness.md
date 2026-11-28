@@ -150,6 +150,7 @@ Options for `run`:
 | `--shim`                                 | off       | Load Component A. The test module loads the network with sceUtilityLoadNetModule (CAP-02 to CAP-04). |
 | `--no-build`                             | off       | Do not build before the run.                             |
 | `--dry-run`                              | off       | Print the commands. Do not run them.                     |
+| `--via psplink\|agent`                    | psplink   | PSP side: PSPLINK, or the dev agent (DOC-66, DEV-50). Also for `up` and `reset`. |
 
 | ID      | Requirement                                                                                     |
 |---------|-------------------------------------------------------------------------------------------------|

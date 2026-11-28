@@ -1,6 +1,7 @@
 // pnou-agentd file server (DOC-66 sections 4 and 5).
 #include "agent_server.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <climits>
 #include <cstdlib>
@@ -75,6 +76,7 @@ AgentServer::AgentServer(Link *link, std::string root) : link_(link) {
 }
 
 AgentServer::~AgentServer() {
+	pending_.clear();  // no callbacks during destruction
 	endSession(nullptr);
 }
 
@@ -161,6 +163,48 @@ std::string AgentServer::pathAt(const Message &m, size_t offset) const {
 	return std::string(p, strnlen(p, m.payload.size() - offset));
 }
 
+void AgentServer::request(uint8_t type, const std::vector<uint8_t> &payload, int timeoutMs, Reply done) {
+	if (!session_) {
+		done(nullptr);
+		return;
+	}
+	const uint32_t seq = nextSeq_++;
+	if (nextSeq_ == 0) nextSeq_ = 1;
+	pending_[seq] = { type, std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs), std::move(done) };
+	MessageBuilder b(type, seq);
+	if (!payload.empty()) b.append(payload.data(), payload.size());
+	link_->send(b.finish());
+}
+
+int AgentServer::msUntilDeadline() const {
+	if (pending_.empty()) return -1;
+	auto first = pending_.begin()->second.deadline;
+	for (const auto &p : pending_) first = std::min(first, p.second.deadline);
+	const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(first - std::chrono::steady_clock::now()).count();
+	return ms < 0 ? 0 : (int)ms + 1;
+}
+
+void AgentServer::processDeadlines() {
+	const auto now = std::chrono::steady_clock::now();
+	std::vector<Reply> late;
+	for (auto it = pending_.begin(); it != pending_.end();) {
+		if (it->second.deadline <= now) {
+			LOGW("agent: %s seq %u timed out", pnou_type_name(it->second.type), it->first);
+			late.push_back(std::move(it->second.done));
+			it = pending_.erase(it);
+		} else {
+			++it;
+		}
+	}
+	for (Reply &r : late) r(nullptr);
+}
+
+void AgentServer::failPending() {
+	std::map<uint32_t, Pending> old;
+	old.swap(pending_);
+	for (auto &p : old) p.second.done(nullptr);
+}
+
 void AgentServer::endSession(const char *why) {
 	for (auto &f : files_) close(f.second);  // AGT-24
 	for (auto &d : dirs_) closedir(d.second);
@@ -169,6 +213,7 @@ void AgentServer::endSession(const char *why) {
 	dirPaths_.clear();
 	if (session_ && why) LOGI("agent: session ended (%s)", why);
 	session_ = false;
+	failPending();
 }
 
 void AgentServer::onLinkDown() {
@@ -186,6 +231,7 @@ void AgentServer::onHello(const Message &m) {
 	firmware_ = h.firmware;
 	game_ = (h.flags & PNOU_A_HELLO_F_GAME) != 0;
 	pspMaxPayload_ = h.max_payload;
+	helloFlags_ = h.flags;
 	pnou_agent_hello_reply r{};
 	r.ret = 0;
 	r.max_payload = PNOU_NATIVE_PAYLOAD;
@@ -193,6 +239,7 @@ void AgentServer::onHello(const Message &m) {
 	reply(m, &r, sizeof(r));
 	LOGI("agent: session open. Firmware %08x, %s, max payload %u, host0: = %s", firmware_,
 		game_ ? "game" : "XMB", pspMaxPayload_, root_.c_str());
+	if (onSession) onSession();
 }
 
 void AgentServer::handle(const Message &m) {
@@ -218,7 +265,15 @@ void AgentServer::handle(const Message &m) {
 	default:
 		break;
 	}
-	if (m.isReply()) return;  // PING replies: the host sends no PING in phase 1.
+	if (m.isReply()) {
+		auto it = pending_.find(m.hdr.seq);
+		if (it != pending_.end() && it->second.type == m.baseType()) {
+			Reply done = std::move(it->second.done);
+			pending_.erase(it);
+			done(&m);
+		}
+		return;
+	}
 	if (t >= PNOU_IO_OPEN && t <= PNOU_IO_RENAME) {
 		if (!session_) {
 			replyRet(m, PNOU_A_EIO);

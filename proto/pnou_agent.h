@@ -46,6 +46,8 @@ enum pnou_agent_type {
 #define PNOU_A_EIO            PNOU_SCE_ERRNO(5)           /* AGT-11, AGT-21 */
 #define PNOU_A_ENOTSUP        PNOU_SCE_ERRNO(PNOU_EOPNOTSUPP)  /* AGT-20 */
 #define PNOU_A_TIMEOUT        ((int32_t)0x800201A8u)      /* SCE_KERNEL_ERROR_WAIT_TIMEOUT, AGT-33 */
+#define PNOU_A_EBUSY          PNOU_SCE_ERRNO(16)          /* AGT-32: a command runs */
+#define PNOU_A_NOMOD          ((int32_t)0x8002012Eu)      /* SCE_KERNEL_ERROR_UNKNOWN_MODULE */
 
 /* PSP (newlib) errno numbers that differ from Linux (AGT-13). */
 #define PNOU_PSP_ENOTEMPTY    90
@@ -161,8 +163,10 @@ typedef struct pnou_mod_stun {
 
 /* MOD_LDSTART and MOD_STUN reply. */
 typedef struct pnou_mod_reply {
-	int32_t  ret;           /* UID, or the error of the load or stop */
+	int32_t  ret;           /* LDSTART: the UID or the load error. STUN: the unload result. */
 	int32_t  status;        /* the module_start or module_stop result */
+	int32_t  start_ret;     /* the sceKernelStartModule or sceKernelStopModule result */
+	uint32_t reserved;
 } pnou_mod_reply;
 
 /* MOD_LIST reply: ret = count, then count entries. */
@@ -178,5 +182,6 @@ PNOU_STATIC_ASSERT(sizeof(pnou_agent_stat) == 88, "pnou_agent_stat");
 PNOU_STATIC_ASSERT(sizeof(pnou_io_stat_reply) == 96, "pnou_io_stat_reply");
 PNOU_STATIC_ASSERT(sizeof(pnou_mod_ldstart) == 264, "pnou_mod_ldstart");
 PNOU_STATIC_ASSERT(sizeof(pnou_mod_entry) == 36, "pnou_mod_entry");
+PNOU_STATIC_ASSERT(sizeof(pnou_mod_reply) == 16, "pnou_mod_reply");
 
 #endif

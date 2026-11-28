@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "agent_commands.h"
 #include "agent_server.h"
 #include "link.h"
 #include "link_usb.h"
@@ -24,7 +25,8 @@ static void usage() {
 		"  --root <dir>       the folder that the PSP sees as host0:/ (default: .)\n"
 		"  --pid <hex>        USB PID for --link usb (default %04x)\n"
 		"  --device <b>:<a>   USB bus and address for --link usb (default: first found)\n"
-		"  --log <level>      error, warn, info, debug, trace (default info)\n", PNOU_AGENT_PID);
+		"  --base <port>      command port on 127.0.0.1 (default %d; 0 = any free port)\n"
+		"  --log <level>      error, warn, info, debug, trace (default info)\n", PNOU_AGENT_PID, PNOU_AGENT_BASE_PORT);
 }
 
 int main(int argc, char **argv) {
@@ -32,6 +34,7 @@ int main(int argc, char **argv) {
 	std::string root = ".";
 	UsbLinkOptions usb;
 	usb.pid = PNOU_AGENT_PID;
+	long base = PNOU_AGENT_BASE_PORT;
 	for (int i = 1; i < argc; i++) {
 		const std::string a = argv[i];
 		auto value = [&]() -> std::string {
@@ -45,6 +48,9 @@ int main(int argc, char **argv) {
 			linkSpec = value();
 		} else if (a == "--root") {
 			root = value();
+		} else if (a == "--base") {
+			base = strtol(value().c_str(), nullptr, 10);
+			if (base < 0 || base > 65535) { fprintf(stderr, "bad --base\n"); return 2; }
 		} else if (a == "--log") {
 			LogLevel lvl;
 			if (!log_parse_level(value().c_str(), &lvl)) { fprintf(stderr, "bad --log\n"); return 2; }
@@ -79,6 +85,11 @@ int main(int argc, char **argv) {
 	}
 	link->setMaxPayload(PNOU_NATIVE_PAYLOAD);
 	AgentServer server(link.get(), root);
+	AgentCommands commands(&server);
+	if (!commands.listen((uint16_t)base, &error)) {
+		fprintf(stderr, "pnou-agentd: %s\n", error.c_str());
+		return 1;
+	}
 	bool linkWentDown = false;
 	link->onDown = [&] { linkWentDown = true; };
 
@@ -87,17 +98,24 @@ int main(int argc, char **argv) {
 	while (!g_stop) {
 		const int tickMs = link->tick();
 		std::vector<pollfd> fds;
-		if (link->pollFd() >= 0) fds.push_back({ link->pollFd(), link->pollEvents(), 0 });
-		const int n = poll(fds.data(), fds.size(), tickMs);
+		fds.push_back({ link->pollFd(), link->pollEvents(), 0 });  // fd -1 is ignored by poll
+		const size_t cmdFirst = commands.addPollFds(&fds);
+		const size_t cmdCount = fds.size() - cmdFirst;
+		int timeoutMs = tickMs;
+		const int dl = server.msUntilDeadline();
+		if (dl >= 0 && (timeoutMs < 0 || dl < timeoutMs)) timeoutMs = dl;
+		const int n = poll(fds.data(), fds.size(), timeoutMs);
 		if (n < 0 && errno != EINTR) {
 			LOGE("poll: %s", strerror(errno));
 			break;
 		}
-		if (n > 0 && !fds.empty() && fds[0].revents) {
+		if (n > 0 && fds[0].fd >= 0 && fds[0].revents) {
 			msgs.clear();
 			link->onReady(fds[0].revents, &msgs);
 			for (const Message &m : msgs) server.handle(m);
 		}
+		if (n > 0) commands.afterPoll(fds, cmdFirst, cmdCount);
+		server.processDeadlines();
 		if (linkWentDown) {
 			linkWentDown = false;
 			server.onLinkDown();

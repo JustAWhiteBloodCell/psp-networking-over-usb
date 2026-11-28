@@ -4,6 +4,8 @@
  *
  *   agent_io_sim         file calls. Prints "ok <name>" or "FAIL <name> ...". Exit code = failures.
  *   agent_io_sim loss    AGT-11, AGT-21, AGT-24: waits for the host to stop and start again.
+ *   agent_io_sim serve [args]  starts the agent with the start arguments, then waits for the host
+ *                        commands (section 6). sim_modules.c prints module starts and stops.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -144,6 +146,13 @@ static void test_loss(void) {
 }
 
 int main(int argc, char **argv) {
+	if (argc > 1 && strcmp(argv[1], "serve") == 0) {
+		const char *a = argc > 2 ? argv[2] : "";
+		if (agent_module_start((SceSize)strlen(a) + 1, (void *)a) != 0) return 1;
+		printf("serving\n");
+		fflush(stdout);
+		for (;;) sleep(1);  /* The test stops the process, or a reset ends it (exit 70 + op). */
+	}
 	if (agent_module_start(0, NULL) != 0) {
 		printf("FAIL start\n");
 		return 1;
