@@ -34,6 +34,99 @@ PSP_MODULE_INFO("usbnet_shim", 0x1007, 1, 0);
 #define APCTL_ERROR_TIMEOUT       0x80410A0B  /* SHIM-30, Q-05 */
 #define NETCONF_TIMEOUT_US        10000000
 
+/* ---- diagnostics: usbnet_shim.txt next to the ini file (Q-02, Q-19) ---- */
+
+static char g_diag[2048];
+static int g_diagLen;
+static char g_diagPath[140];
+static int g_diagLoads;
+
+static void dput(const char *t) {
+	while (*t && g_diagLen < (int)sizeof(g_diag) - 1) g_diag[g_diagLen++] = *t++;
+	g_diag[g_diagLen] = 0;
+}
+
+static void dhex(u32 v) {
+	char b[11] = "0x";
+	for (int i = 0; i < 8; i++) b[2 + i] = "0123456789ABCDEF"[(v >> (28 - 4 * i)) & 15];
+	b[10] = 0;
+	dput(b);
+}
+
+static void diag_write(void) {
+	if (!g_diagPath[0]) return;
+	const SceUID fd = sceIoOpen(g_diagPath, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+	if (fd >= 0) {
+		sceIoWrite(fd, g_diag, g_diagLen);
+		sceIoClose(fd);
+	}
+}
+
+/* The hooks only add text; this thread writes the file once a second when it changed (for 2 min). */
+static int diag_thread(SceSize args, void *argp) {
+	int written = -1;
+	for (int i = 0; i < 120; i++) {
+		if (g_diagLen != written) {
+			written = g_diagLen;
+			diag_write();
+		}
+		sceKernelDelayThread(1000000);
+	}
+	return sceKernelExitDeleteThread(0);
+}
+
+/* One line for each module load the hooks see (the first 32). */
+static void diag_load(char kind, const char *path, int redirected) {
+	if (g_diagLoads++ >= 32) return;
+	char k[3] = { kind, ' ', 0 };
+	dput(k);
+	dput(path ? path : "(null)");
+	dput(redirected ? " -> redirect\n" : "\n");
+}
+
+static int kaddr(const void *p) {
+	const u32 a = (u32)p;
+	return a >= 0x88000000 && a < 0x8A000000;
+}
+
+/* Q-02: the imports of one module from libraries whose name has `part`, with the address that
+ * each stub jumps to. Kernel-to-kernel stubs are "j target; nop" after linking. */
+/* Q-02: ModuleMgrForKernel sceKernelLoadModuleToBlock (6.60 NID). Its address comes from the imports of
+ * sceUtility_Driver, which call it for the network modules. */
+#define NID_LOAD_TO_BLOCK 0xD4EE2D26
+static u32 g_toBlockAddr;
+
+static void diag_imports(const char *modname, const char *part) {
+	SceModule *mod = sceKernelFindModuleByName(modname);
+	dput("imports of ");
+	dput(modname);
+	if (!mod || !kaddr(mod->stub_top)) {
+		dput(": none\n");
+		return;
+	}
+	dput("\n");
+	const u8 *p = mod->stub_top, *end = p + mod->stub_size;
+	for (int n = 0; p < end && n < 64; n++) {
+		const SceLibraryStubTable *t = (const SceLibraryStubTable *)p;
+		if (t->len == 0) break;
+		if (kaddr(t->libname) && strstr(t->libname, part) && kaddr(t->nidtable) && kaddr(t->stubtable)) {
+			for (int i = 0; i < t->stubcount; i++) {
+				const u32 *stub = (const u32 *)t->stubtable + 2 * i;
+				dput("  ");
+				dput(t->libname);
+				dput(" ");
+				dhex(t->nidtable[i]);
+				dput(" -> ");
+				const u32 target = (stub[0] >> 26) == 2 ? (((stub[0] & 0x03FFFFFF) << 2) | ((u32)stub & 0xF0000000)) : 0;
+				dhex(target ? target : stub[0]);
+				dput("\n");
+				if (t->nidtable[i] == NID_LOAD_TO_BLOCK) g_toBlockAddr = target;
+			}
+		}
+		p += t->len * 4;
+	}
+}
+
 /* ---- configuration (DOC-20 section 5) ---- */
 
 static struct {
@@ -82,6 +175,10 @@ static void load_config(SceSize args, const char *argp) {
 			}
 		}
 	}
+	strcpy(g_diagPath, path);
+	char *ds = strrchr(g_diagPath, '/');
+	if (ds) strcpy(ds + 1, "usbnet_shim.txt");
+	else g_diagPath[0] = 0;
 	static char text[1024];
 	SceUID fd = sceIoOpen(path, PSP_O_RDONLY, 0);
 	if (fd >= 0) {
@@ -96,7 +193,7 @@ static void load_config(SceSize args, const char *argp) {
 
 /* ---- hooks: save the first words of each function, so module_stop can put them back (DEV-20) ---- */
 
-#define MAX_HOOKS 10
+#define MAX_HOOKS 16
 #define NID_HIJACK_FUNCTION 0xDB39A3EC  /* sctrlHENHijackFunction: ARK-4 has it, PRO does not */
 #define NID_FLUSH_CACHE     0x17691875  /* sctrlFlushCache: same */
 
@@ -177,6 +274,31 @@ static void unhook_all(void) {
 	flush_caches();
 }
 
+/* ---- the to-block load hook. Six word arguments pass through (o32: the 5th and 6th are on the
+ * caller's stack). ---- */
+
+typedef u32 (*to_block_fn)(u32, u32, u32, u32, u32, u32);
+static to_block_fn g_toBlockOrig;
+
+static void to_block_log(u32 a0, u32 a1) {
+	dput("B a0 ");
+	dhex(a0);
+	dput(" a1 ");
+	dhex(a1);
+	const char *s = (const char *)a0;
+	if ((kaddr(s) || ((u32)s >= 0x08800000 && (u32)s < 0x0A000000)) && s[0] && s[1] && s[2]) {
+		char q[64];
+		int n = 0;
+		while (n < 63 && s[n] >= 32 && s[n] < 127) { q[n] = s[n]; n++; }
+		q[n] = 0;
+		dput(" ");
+		dput(q);
+	}
+	dput("\n");
+}
+
+static u32 load_to_block(u32 a0, u32 a1, u32 a2, u32 a3, u32 a4, u32 a5);  /* below */
+
 /* ---- WLAN state (SHIM-03, SHIM-04) ---- */
 
 static int wlan_on(void) { return 1; }
@@ -253,7 +375,32 @@ static SceUID redirect_load(const char *path, int flags, SceKernelLMOption *opt)
 	return uid;
 }
 
+/*
+ * Q-02 answer (6.60 PRO, 2026-11-28): sceUtilityLoadNetModule loads pspnet*.prx with
+ * ModuleMgrForKernel 0xD4EE2D26 (sceKernelLoadModuleToBlock: path, block UID, out block UID, ...),
+ * not with LoadModule. A gives it the path of B-u (first load) or of the stub (next loads), with the
+ * same block, so the utility module keeps its own memory blocks.
+ */
+static u32 load_to_block(u32 a0, u32 a1, u32 a2, u32 a3, u32 a4, u32 a5) {
+	const char *path = (const char *)a0;
+	if (g_diagLoads++ < 32) to_block_log(a0, a1);
+	if (!is_redirected(path)) {
+		return g_toBlockOrig(a0, a1, a2, a3, a4, a5);
+	}
+	/* The to-block load takes flash0: modules only (0x80020146 for ms0: and host0:). So B-u and the
+	 * stub load as with LoadModule, and the block of the utility module stays unused. */
+	const u32 before = kaddr((void *)a2) ? *(u32 *)a2 : 0xFFFFFFFF;
+	const SceUID uid = redirect_load(path, 0, NULL);
+	dput("  B-u/stub = ");
+	dhex((u32)uid);
+	dput(" out block ");
+	dhex(before);
+	dput("\n");
+	return (u32)uid;
+}
+
 static SceUID hook_load_user(const char *path, int flags, SceKernelLMOption *opt) {
+	diag_load('U', path, is_redirected(path));
 	if (!is_redirected(path)) {
 		return g_loadUser(path, flags, opt);
 	}
@@ -265,6 +412,7 @@ static SceUID hook_load_user(const char *path, int flags, SceKernelLMOption *opt
 }
 
 static SceUID hook_load_kernel(const char *path, int flags, SceKernelLMOption *opt) {
+	diag_load('K', path, is_redirected(path));
 	return is_redirected(path) ? redirect_load(path, flags, opt) : g_loadKernel(path, flags, opt);
 }
 
@@ -360,18 +508,44 @@ int module_start(SceSize args, void *argp) {
 			g_loadUser = hijack(userLoad, hook_load_user);
 		}
 	}
+	dput("cfw_hijack ");
+	dhex((u32)g_cfwHijack);
+	dput("\nModuleMgrForKernel LoadModule ");
+	dhex(kernelLoad);
+	dput("\nModuleMgrForUser LoadModule ");
+	dhex(userLoad);
+	dput("\nkernel hook ");
+	dhex((u32)g_loadKernel);
+	dput(" user hook ");
+	dhex((u32)g_loadUser);
+	dput("\n");
 	/* DOC-20 6: a hook target is not found. A does not redirect; the firmware stack loads. */
 	if (g_cfg.netconf) {
+		dput("netconf InitStart ");
+		dhex(sctrlHENFindFunction("sceUtility_Driver", "sceUtility", NID_NETCONF_INIT_START));
+		dput("\n");
 		hijack_no_orig(sctrlHENFindFunction("sceUtility_Driver", "sceUtility", NID_NETCONF_INIT_START), netconf_init_start);
 		hijack_no_orig(sctrlHENFindFunction("sceUtility_Driver", "sceUtility", NID_NETCONF_UPDATE), netconf_update);
 		hijack_no_orig(sctrlHENFindFunction("sceUtility_Driver", "sceUtility", NID_NETCONF_GET_STATUS), netconf_get_status);
 		hijack_no_orig(sctrlHENFindFunction("sceUtility_Driver", "sceUtility", NID_NETCONF_SHUTDOWN), netconf_shutdown_start);
 		g_origCheckNetParam = hijack(sctrlHENFindFunction("sceUtility_Driver", "sceUtility", NID_CHECK_NET_PARAM), check_net_param);
 	}
+	diag_imports("sceUtility_Driver", "ModuleMgr");
+	if (g_toBlockAddr) g_toBlockOrig = hijack(g_toBlockAddr, load_to_block);
+	dput("to-block hook ");
+	dhex((u32)g_toBlockOrig);
+	dput("\n");
+	dput("hooks ");
+	dhex((u32)g_hookCount);
+	dput("\nloads:\n");
+	diag_write();
+	const SceUID th = sceKernelCreateThread("usbnet_shim_diag", diag_thread, 0x30, 0x1000, 0, NULL);
+	if (th >= 0) sceKernelStartThread(th, 0, NULL);
 	return 0;
 }
 
 int module_stop(SceSize args, void *argp) {
+	diag_write();
 	if (module_exists(g_usbnetUid)) {
 		return 1;  /* DEV-21: unload usbnet.prx first */
 	}

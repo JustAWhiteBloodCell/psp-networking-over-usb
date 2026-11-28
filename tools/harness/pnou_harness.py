@@ -122,7 +122,9 @@ class Psp:
         return out
 
     def unload(self, name):
-        self.sh("modstun @%s" % name, check=False)
+        """Returns False when the module is loaded and does not unload (A, see load_stack)."""
+        out = self.sh("modstun @%s" % name, check=False)
+        return self.dry_run or "ERROR" not in out or "0x8002012E" in out  # 0x8002012E: not loaded
 
     def load(self, path, args=""):
         out = self.sh(("ldstart %s %s" % (path, args)).strip())
@@ -423,7 +425,10 @@ def write_config(target, peer_ip, shim):
     with open(os.path.join(BUILD, "pnou_test.cfg"), "w") as f:  # TEST-11
         f.write("peer=%s\nbase=%d\nutility=%d\n" % (peer_ip, PEER_BASE, utility))
     with open(os.path.join(BUILD, "psp-nou.ini"), "w") as f:  # DOC-65 table 4.1
-        f.write("link=psplink\nusbnet_path=host0:/psp/usbnet.prx\nlog=wire\n")
+        # With A, the utility module loads B-u into its own memory block, and that load refuses
+        # host0: (0x80020146): B-u and the stub must be on the storage (load_stack copies them).
+        usbnet = NATIVE_MOD_DIR + "usbnet.prx" if shim else "host0:/psp/usbnet.prx"
+        f.write("link=psplink\nusbnet_path=%s\nlog=wire\n" % usbnet)
 
 
 SHIM_ARGS = "config=host0:/psp-nou.ini"  # SHIM-12
@@ -506,12 +511,19 @@ def run_cap(psp, cap, target, timeout, dry_run):
 
 
 def load_stack(psp, target, shim):
+    stuck = False
     for m in MODULE_ORDER:
-        psp.unload(m)  # DEV-10: from the top
+        stuck |= not psp.unload(m)  # DEV-10: from the top
+    if stuck:
+        # usbnet_shim (A) does not stop on the PSP (modstun 0x80020136), so a new A needs a reset.
+        log("a module did not unload: reset")
+        psp.reset()
     if target != "psp-nou":
         return
     psp.load("host0:/psp/usbnet_link.prx", "link=agent" if psp.via == "agent" else "link=psplink")  # DEV-51
     if shim:
+        for name in ("usbnet.prx", "usbnet_stub.prx"):  # see write_config
+            pnou_cp(psp, "host0:/psp/" + name, NATIVE_MOD_DIR + name)
         # Component A loads usbnet.prx when the test module loads the network (SHIM-06).
         psp.load("host0:/psp/usbnet_shim.prx", SHIM_ARGS)
     else:

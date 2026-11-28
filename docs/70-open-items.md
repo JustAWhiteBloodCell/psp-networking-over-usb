@@ -59,7 +59,7 @@
 | ID   | Question                                                                                                        | Owner | Needed for |
 |------|-----------------------------------------------------------------------------------------------------------------|-------|------------|
 | Q-01 | Which USB PIDs must psp-nou and the dev agent use (now 0x01CB and 0x01CA)? They must not be 0x01C9 (usbhostfs). Find PIDs that no Sony device uses. Note: usb.ids names 054c:01ca "PSP Type C", so 0x01CA is a Sony PID. | -     | WIRE-03    |
-| Q-02 | Which hook point works on ARK-4 and on PRO/ME for module load redirection? Is a CFW load handler available?     | -     | DOC-20 3.2 |
+| Q-02 | Which hook point works on ARK-4 and on PRO/ME for module load redirection? Is a CFW load handler available? Answer for 6.60 PRO (2026-11-28): A's own hooks (DEC-25) on `sceKernelLoadModule` and on `sceKernelLoadModuleToBlock` (0xD4EE2D26), which `sceUtilityLoadNetModule` uses (DOC-20 3.2 steps 8, 9). ARK-4 not tested. | -     | DOC-20 3.2 |
 | Q-03 | Is `sceKernelRegisterThreadEventHandler` available to a kernel module on 6.60/6.61 to see thread deletion?      | -     | UNET-23    |
 | Q-04 | Is one module (A and B together) simpler? Then the USB driver loads for every game.                            | -     | DEC-13     |
 | Q-05 | Verify on a real PSP: sceNetInetInit twice (0x80410102?), max resolver contexts (32?), netconf result on apctl timeout (SCE_NET_APCTL_ERROR_TIMEOUT 0x80410A0B?). | - | UNET-30, SHIM-30 |
@@ -75,6 +75,6 @@
 | Q-16 | On a PSP Go, do PSPLINK, usbhostfs and the CFW plugin load work from `ef0:` with the Go USB cable? | - | DOC-65, DOC-20 5 |
 | Q-17 | What do sceNetResolverPollAsync and sceNetResolverWaitAsync return on a real PSP? PPSSPP does not implement them. B-u returns 1 while running from PollAsync. | - | DOC-30 5.2 |
 | Q-18 | On a real PSP, does a second sceNetApctlConnect during a connect return 0x80410A04? Does Disconnect send DISCONNECT_REQUEST with the old state twice (PPSSPP)? | - | CAP-05 |
-| Q-19 | Does sceKernelLoadModule (kernel) from A's hook load usbnet.prx (a user module) into the user partition, as the utility module does for the firmware files? | - | DOC-20 3 |
+| Q-19 | Does sceKernelLoadModule (kernel) from A's hook load usbnet.prx (a user module) into the user partition, as the utility module does for the firmware files? Yes on 6.60 PRO (2026-11-28): B-u loads from `ms0:` and cap_tcp and cap_apctl through `sceUtilityLoadNetModule` give the golden output. Games with no free user memory are not tested. | - | DOC-20 3 |
 | Q-20 | Why did the agent not start in the runner once (RISK-17)? Do the game.txt plugins fail to load, or does sceUsbStart fail after a fast LoadExec? Use `diag` at the next failure, and the PRO plugin log if any. | - | RISK-17 |
 | Q-11 | What throughput can the PSP USB bus driver give? usbhostfs gives about 5 to 8 MiB/s (to be measured). NATIVE results (2026-11-28, cap_speed, PSP-1001, 2 runs): TCP receive 6373 to 6375 KiB/s (50 MiB, no bad byte), send 6547 to 8671 KiB/s (10 MiB), 1-byte echo round trip 1.0 to 1.2 ms average, 2.4 to 4.1 ms worst. Target (2 MiB/s) met. | -     | TEST-47    |

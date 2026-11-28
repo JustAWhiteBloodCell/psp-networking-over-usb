@@ -63,6 +63,17 @@ Do the procedure that follows at module start:
 6. If the path does not agree, call the original function.
 7. Clear the instruction cache and the data cache after each patch.
 
+8. Also patch `sceKernelLoadModuleToBlock` (`ModuleMgrForKernel` NID 0xD4EE2D26 on 6.60). A takes its
+   address from the import stubs of `sceUtility_Driver`. On 6.60 the utility module loads the four
+   network modules with this function, not with `sceKernelLoadModule` (Q-02). Its arguments are the
+   path, the UID of a memory block that the utility module made, and an output block UID.
+9. This function accepts only `flash0:` modules: for `ms0:` and `host0:` it returns 0x80020146. So for
+   a path in table 3.1, A loads B-u or the stub with `sceKernelLoadModule` (kernel) and returns that
+   UID. The block of the utility module stays unused.
+
+A writes `usbnet_shim.txt` next to the ini file: the hook addresses, the ModuleMgr imports of
+`sceUtility_Driver`, and each module load that the hooks see (the first 32).
+
 Note: The exact hook functions depend on the CFW. See Q-02.
 
 #### 3.2.1 How A patches a function
