@@ -22,6 +22,8 @@ public:
 	uint16_t port(uint32_t channel) const { return chans_[channel].port; }
 
 	size_t addPollFds(std::vector<pollfd> *fds) const;
+	// "ch<N>=<psp credit>/<out bytes>/<from psp>/<to psp>/<credit got>" for the open channels.
+	std::string describe() const;
 	void afterPoll(const std::vector<pollfd> &fds, size_t first, size_t count);
 
 private:
@@ -32,6 +34,7 @@ private:
 		uint32_t pspCredit = 0;   // bytes D can send to G now (AGT-52)
 		std::string out;          // from G, not yet written to the client
 		bool reading = false;     // the client fd is in the poll set for POLLIN
+		uint64_t fromPsp = 0, toPsp = 0, creditGot = 0;
 	};
 
 	void onSession();

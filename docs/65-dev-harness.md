@@ -183,7 +183,7 @@ Do the procedure that follows (the harness does it with `pnou-harness native`):
 
 | ID      | Requirement                                                                                     |
 |---------|-------------------------------------------------------------------------------------------------|
-| DEV-40  | `pnou_cp.prx` must copy one file from a source path to a destination path. It must write only in `<root>/seplugins/psp-nou/`, `<root>/PSP/GAME/PNOUTEST/` and `<root>/seplugins/psp-nou.ini`. |
+| DEV-40  | `pnou_cp.prx` must copy one file from a source path to a destination path. It must write only in `<root>/seplugins/psp-nou/`, `<root>/PSP/GAME/PNOUTEST/`, `<root>/PSP/GAME/PNOURUN/` and `<root>/seplugins/psp-nou.ini`. It writes `<dst>.new`, checks the size, then renames it. The result is in `host0:/__cp_result.txt`. |
 | DEV-41  | The test EBOOT must read the PSPLINK EBOOT path from its own ini. It must start PSPLINK at the end. |
 | DEV-42  | If no HELLO arrives in 20 s, the harness must stop. It must tell the operator to start PSPLINK by hand. |
 | DEV-43  | The `game.txt` entry for A must apply to the PNOUTEST EBOOT only. It must not apply to other games. |

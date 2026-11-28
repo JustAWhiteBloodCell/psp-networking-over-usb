@@ -278,5 +278,6 @@ has 2 DMA buffers of 16 KiB + 16 and its own receive (2 x) and send buffers for 
 
 | ID      | Requirement                                                                                    |
 |---------|------------------------------------------------------------------------------------------------|
-| UNET-17 | B1n must send a ZLP after each transfer whose length is a multiple of 64. This is correct at full speed and at high speed, so B1n does not need to know the speed. At high speed, a 64-multiple that is not a 512-multiple gives one extra empty transfer. C1 ignores empty transfers. |
+| UNET-17 | B1n must not send a message whose length is a multiple of 64 as one transfer. It must send `len - 1` bytes, then the last byte from a 64-byte aligned buffer (WIRE-06). The PSP refuses a zero-length request: sceUsbbdReqSend gives 0x80243002 (L3, PSP-1001, 6.60 PRO). A multiple of 64 covers both speeds. |
 | UNET-18 | B1n read() must give the data of one OUT transfer in pieces. It must post the next receive only when all is given (UNET-13 with one buffer). |
+| UNET-19 | B1n must not post a receive while a completed transfer is in the buffer and read() has not taken it. The completion callback can come between two read() calls. A new receive then writes over the data (found in L3: lost messages under load). |

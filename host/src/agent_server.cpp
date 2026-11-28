@@ -260,6 +260,14 @@ void AgentServer::handle(const Message &m) {
 		onHello(m);
 		return;
 	case PNOU_PING:
+		if (!session_) {
+			// G has a session from an earlier D (pnou-agentd restarted). BYE makes it send A_HELLO.
+			const uint32_t reason = 0;
+			MessageBuilder b(PNOU_BYE, 0);
+			b.add(reason);
+			link_->send(b.finish());
+			return;
+		}
 		reply(m, m.payload.data(), m.payload.size());
 		return;
 	case PNOU_BYE:

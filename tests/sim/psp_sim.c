@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -255,6 +256,14 @@ static PspIoDrvFileArg *drv_file(SceUID fd) {
 	return fd >= DRV_FD_BASE && i < DRV_FILES && g_drvFileUsed[i] ? &g_drvFiles[i] : NULL;
 }
 
+/* ms0:/ is the folder $PNOU_SIM_MS0 (if set). */
+static int sim_ms0_path(const char *file, char *out, size_t max) {
+	const char *root = getenv("PNOU_SIM_MS0");
+	if (!root || strncmp(file, "ms0:/", 5) != 0) return 0;
+	snprintf(out, max, "%s/%s", root, file + 5);
+	return 1;
+}
+
 SceUID sceIoOpen(const char *file, int flags, int mode) {
 	const char *dp = drv_path(file);
 	if (dp) {
@@ -267,10 +276,15 @@ SceUID sceIoOpen(const char *file, int flags, int mode) {
 		}
 		return DRV_FD_BASE + i;
 	}
-	if (strncmp(file, "host0:/", 7) != 0) return -1;
-	const char *root = getenv("PNOU_SIM_HOST0");
 	char path[512];
-	snprintf(path, sizeof(path), "%s/%s", root ? root : ".", file + 7);
+	if (sim_ms0_path(file, path, sizeof(path))) {
+		/* below */
+	} else if (strncmp(file, "host0:/", 7) == 0) {
+		const char *root = getenv("PNOU_SIM_HOST0");
+		snprintf(path, sizeof(path), "%s/%s", root ? root : ".", file + 7);
+	} else {
+		return -1;
+	}
 	int f = 0;
 	if (flags & PSP_O_RDONLY) f = O_RDONLY;
 	if (flags & PSP_O_WRONLY) f = O_WRONLY;
@@ -343,12 +357,33 @@ int sceIoDclose(SceUID fd) {
 		return g_hostDrv->funcs->call; \
 	} while (0)
 
-int sceIoGetstat(const char *file, SceIoStat *stat) { DRV_PATH_CALL(file, IoGetstat(&a, dp, stat)); }
-int sceIoRemove(const char *file) { DRV_PATH_CALL(file, IoRemove(&a, dp)); }
+int sceIoGetstat(const char *file, SceIoStat *st) {
+	char p[512];
+	if (sim_ms0_path(file, p, sizeof(p))) {
+		struct stat hs;
+		if (stat(p, &hs) < 0) return (int)(0x80010000u | (unsigned)errno);
+		memset(st, 0, sizeof(*st));
+		st->st_size = hs.st_size;
+		st->st_mode = S_ISDIR(hs.st_mode) ? FIO_S_IFDIR : FIO_S_IFREG;
+		return 0;
+	}
+	DRV_PATH_CALL(file, IoGetstat(&a, dp, st));
+}
+
+int sceIoRemove(const char *file) {
+	char p[512];
+	if (sim_ms0_path(file, p, sizeof(p))) return unlink(p) < 0 ? (int)(0x80010000u | (unsigned)errno) : 0;
+	DRV_PATH_CALL(file, IoRemove(&a, dp));
+}
 int sceIoMkdir(const char *dir, SceMode mode) { DRV_PATH_CALL(dir, IoMkdir(&a, dp, mode)); }
 int sceIoRmdir(const char *path) { DRV_PATH_CALL(path, IoRmdir(&a, dp)); }
 
 int sceIoRename(const char *oldname, const char *newname) {
+	char a1[512], a2[512];
+	if (sim_ms0_path(oldname, a1, sizeof(a1))) {
+		if (!sim_ms0_path(newname, a2, sizeof(a2))) return (int)0x80010016;  /* EINVAL */
+		return rename(a1, a2) < 0 ? (int)(0x80010000u | (unsigned)errno) : 0;
+	}
 	const char *dn = drv_path(newname);
 	const char *nn = dn ? dn : newname;  /* The PSP gives the new name with or without the device. */
 	DRV_PATH_CALL(oldname, IoRename(&a, dp, nn));

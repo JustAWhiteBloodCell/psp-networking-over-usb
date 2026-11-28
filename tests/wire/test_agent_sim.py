@@ -134,7 +134,9 @@ class AgentBase(unittest.TestCase):
         return self.log.read()
 
     def sim(self, *args):
-        env = dict(os.environ, PNOU_AGENT_SIM_PORT=str(self.port))
+        self.ms0 = os.path.join(self.tmp.name, "ms0")  # the memory stick (AGT-08)
+        os.makedirs(os.path.join(self.ms0, "seplugins", "psp-nou"), exist_ok=True)
+        env = dict(os.environ, PNOU_AGENT_SIM_PORT=str(self.port), PNOU_SIM_MS0=self.ms0)
         return subprocess.Popen([SIM] + list(args), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
@@ -271,6 +273,37 @@ class AgentCommands(AgentBase):
         time.sleep(0.2)
         self.assertIn("agent: session ended (BYE from PSP)", self.agentd_log())  # WIRE-93
         self.assertEqual(self.cmd("modlist"), "ERROR: no session\n")
+
+    def test_diag(self):
+        """AGT-09: the state text."""
+        self.serve()
+        out = self.cmd("diag")
+        self.assertRegex(out, r"rx msgs=\d+ bytes=\d+ bad=0 ")
+        self.assertIn("call waiting=0", out)
+        self.assertRegex(out, r"sema lock=1/0 tx=1/0 call=1/0 done=0/0")
+        self.assertIn("work busy=0", out)
+        self.assertIn("io lock=1/0", out)
+
+    def test_agent_update(self):
+        """AGT-08: the agent copies host0:/psp/pnou_agent.prx over its own file on ms0:."""
+        self.serve()
+        os.makedirs(os.path.join(self.root, "psp"))
+        new = b"\x7fELF" + bytes(range(256)) * 100
+        with open(os.path.join(self.root, "psp", "pnou_agent.prx"), "wb") as f:
+            f.write(new)
+        self_path = os.path.join(self.ms0, "seplugins", "psp-nou", "pnou_agent.prx")
+        with open(self_path, "wb") as f:
+            f.write(b"\x7fELF old")
+        out = self.cmd("agent-update")
+        self.assertTrue(out.startswith("OK %d bytes written" % len(new)), out)
+        with open(self_path, "rb") as f:
+            self.assertEqual(f.read(), new)
+        self.assertFalse(os.path.exists(self_path + ".new"))
+        with open(os.path.join(self.root, "psp", "pnou_agent.prx"), "wb") as f:
+            f.write(b"not a module" * 10)
+        self.assertTrue(self.cmd("agent-update").startswith("ERROR: agent-update: 0x80010016"))  # EINVAL
+        with open(self_path, "rb") as f:
+            self.assertEqual(f.read(), new)  # unchanged
 
     def test_reset_exit_vsh(self):
         self.serve()

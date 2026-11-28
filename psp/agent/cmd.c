@@ -6,8 +6,16 @@
 #include <pspkernel.h>
 #include <stdint.h>
 #include <string.h>
+#include <pspiofilemgr.h>
 #include <psploadcore.h>
 #include <pspmodulemgr.h>
+#include <stdio.h>
+#ifdef PNOU_SIM
+#include <pspiofilemgr_kernel.h>
+#include <stdlib.h>
+#else
+#include <pspsysmem_kernel.h>
+#endif
 
 #include "agent.h"
 #include "ctl.h"
@@ -31,6 +39,10 @@ static void reply(const void *p, u32 len) {
 	const u32 seq = g_hdr.seq;
 	g_busy = 0;
 	agent_send(type, seq, p, len, NULL, 0);
+}
+
+static void reply_ret(int32_t r) {
+	reply(&r, sizeof(r));
 }
 
 static void reply_mod(int32_t ret, int32_t status, int32_t start_ret) {
@@ -131,6 +143,86 @@ static void do_reset(void) {
 	agent_log("pnou_agent: reset failed");
 }
 
+/* ---- AGT-08: the agent replaces its own file ------------------------------------------------ */
+
+static void *alloc_block(u32 size, SceUID *id) {
+#ifdef PNOU_SIM
+	*id = 1;
+	return malloc(size);
+#else
+	*id = sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_USER, "pnou_agent_update", PSP_SMEM_Low, size, NULL);
+	if (*id < 0) *id = sceKernelAllocPartitionMemory(PSP_MEMORY_PARTITION_KERNEL, "pnou_agent_update", PSP_SMEM_Low, size, NULL);
+	return *id < 0 ? NULL : sceKernelGetBlockHeadAddr(*id);
+#endif
+}
+
+static void free_block(SceUID id, void *p) {
+#ifdef PNOU_SIM
+	(void)id;
+	free(p);
+#else
+	(void)p;
+	if (id >= 0) sceKernelFreePartitionMemory(id);
+#endif
+}
+
+static int write_all(const char *path, const void *data, int size) {
+	const SceUID fd = sceIoOpen(path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+	if (fd < 0) return fd;
+	const int n = sceIoWrite(fd, data, size);
+	sceIoClose(fd);
+	return n == size ? 0 : (n < 0 ? n : PNOU_A_EIO);
+}
+
+/* Reads PNOU_AGENT_UPDATE_SRC, writes PNOU_AGENT_SELF ".new", checks it, then puts it in place.
+ * The new agent runs after the next LoadExec or boot (reset runner). ret = the size. */
+static void do_update(void) {
+	static const char tmp[] = PNOU_AGENT_SELF ".new";
+	const SceUID in = sceIoOpen(PNOU_AGENT_UPDATE_SRC, PSP_O_RDONLY, 0);
+	if (in < 0) return reply_ret(in);
+	const int size = (int)sceIoLseek(in, 0, PSP_SEEK_END);
+	sceIoLseek(in, 0, PSP_SEEK_SET);
+	if (size < 64 || size > PNOU_AGENT_SIZE_MAX) {
+		sceIoClose(in);
+		return reply_ret(PNOU_SCE_ERRNO(PNOU_EINVAL));
+	}
+	SceUID block;
+	u8 *buf = alloc_block((u32)size, &block);
+	if (!buf) {
+		sceIoClose(in);
+		return reply_ret(PNOU_SCE_ERRNO(12));  /* ENOMEM */
+	}
+	const int got = sceIoRead(in, buf, size);
+	sceIoClose(in);
+	int32_t r = got == size ? 0 : PNOU_A_EIO;
+	/* A PRX is an ELF ("\x7fELF") or a packed PSP file ("~PSP"). */
+	if (!r && memcmp(buf, "\x7f" "ELF", 4) != 0 && memcmp(buf, "~PSP", 4) != 0) r = PNOU_SCE_ERRNO(PNOU_EINVAL);
+	if (!r) r = write_all(tmp, buf, size);
+	if (!r) {
+		SceIoStat st;
+		memset(&st, 0, sizeof(st));
+		if (sceIoGetstat(tmp, &st) < 0 || st.st_size != size) r = PNOU_A_EIO;
+	}
+	if (!r) {
+		sceIoRemove(PNOU_AGENT_SELF);
+		if (sceIoRename(tmp, PNOU_AGENT_SELF) < 0) {
+			/* Some file systems want the new name without the device. Else write in place. */
+			if (sceIoRename(tmp, PNOU_AGENT_SELF + 4) < 0) r = write_all(PNOU_AGENT_SELF, buf, size);
+		}
+	}
+	free_block(block, buf);
+	if (!r) {
+		agent_log("pnou_agent: updated " PNOU_AGENT_SELF ". It runs after the next reset.");
+		r = size;
+	}
+	reply_ret(r);
+}
+
+int agent_cmd_diag(char *out, int max) {
+	return snprintf(out, max, "work busy=%d command=0x%02x seq=%u runner=%s\n", g_busy, g_busy ? g_hdr.type : 0,
+		(unsigned)(g_busy ? g_hdr.seq : 0), g_runner);
+}
+
 static int work_thread(SceSize args, void *argp) {
 	while (g_running) {
 		SceUInt t = 200000;
@@ -141,6 +233,7 @@ static int work_thread(SceSize args, void *argp) {
 		case PNOU_MOD_STUN: do_stun(); break;
 		case PNOU_MOD_LIST: do_list(); break;
 		case PNOU_A_RESET: do_reset(); break;
+		case PNOU_A_UPDATE: do_update(); break;
 		default: {
 			const int32_t r = PNOU_A_ENOTSUP;
 			reply(&r, sizeof(r));

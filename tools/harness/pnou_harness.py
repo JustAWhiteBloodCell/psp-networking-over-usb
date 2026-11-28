@@ -16,6 +16,8 @@ Commands:
   reset --ctl [OP]           restart through the bridge control port (NATIVE mode, DEV-44).
                              OP: loadexec (default; --path, default PSPLINK_EBOOT), exit-vsh, cold-reset
   gen-expected CAP...        run on the psp-wlan target and write tests/expected/<cap>.expected
+  agent-update               put build/psp/pnou_agent.prx on the memory stick through the running agent
+                             (pnou_cp.prx, DEV-40), then reset runner: no card swap (DOC-66 phase 4)
 
 CAP is a test module name (cap_tcp) or "all". Use --dry-run to print the pspsh commands only.
 """
@@ -277,6 +279,36 @@ def ensure_agentd(dry_run, run_dir=None):
         # AGT-40: the test modules run in the runner EBOOT, not in the XMB.
         log("the agent runs in the XMB: starting the runner EBOOT")
         psp.agent_reset()
+
+
+def agent_update(dry_run=False):
+    """Copies the staged agent over its own file on the card with pnou_cp.prx, then starts it."""
+    src = os.path.join(BUILD, "psp", "pnou_agent.prx")
+    if not os.path.exists(src):
+        raise Fail("no %s: make -C psp stage" % src)
+    psp = Psp(dry_run, None, "agent")
+    if dry_run:
+        print("agent 'ldstart host0:/psp/pnou_cp.prx host0:/psp/pnou_agent.prx ms0:/seplugins/psp-nou/pnou_agent.prx'")
+        print("agent 'reset runner'")
+        return
+    ensure_agentd(False)
+    result = os.path.join(BUILD, "__cp_result.txt")
+    if os.path.exists(result):
+        os.unlink(result)
+    psp.unload("pnou_cp")
+    psp.load("host0:/psp/pnou_cp.prx", "host0:/psp/pnou_agent.prx ms0:/seplugins/psp-nou/pnou_agent.prx")
+    deadline = time.time() + 15
+    while not os.path.exists(result) and time.time() < deadline:
+        time.sleep(0.2)
+    time.sleep(0.2)
+    text = open(result).read().strip() if os.path.exists(result) else "no result"
+    psp.unload("pnou_cp")
+    size = os.path.getsize(src)
+    if text != "ok %d" % size:
+        raise Fail("pnou_cp: %s (want ok %d)" % (text, size))
+    log("copied %d bytes to ms0:/seplugins/psp-nou/pnou_agent.prx" % size)
+    psp.agent_reset()
+    log("the new agent runs")
 
 
 def ensure_host_side(via, dry_run, run_dir=None):
@@ -552,6 +584,8 @@ def main():
     p.add_argument("--wait", choices=["psplink", "session", "none"],
                    help="what to wait for after --ctl (default: from the op; see ctl_reset)")
     p.add_argument("--dry-run", action="store_true")
+    p = sub.add_parser("agent-update")
+    p.add_argument("--dry-run", action="store_true")
     for name in ("run", "watch", "gen-expected"):
         p = sub.add_parser(name)
         p.add_argument("caps", nargs="+")
@@ -573,6 +607,9 @@ def main():
                 ctl_reset(args.ctl, args.path, args.ctl_port, args.dry_run, args.wait)
             else:
                 Psp(args.dry_run, None, args.via).reset()
+            return 0
+        if args.cmd == "agent-update":
+            agent_update(args.dry_run)
             return 0
         if args.cmd == "watch":
             return cmd_watch(args)

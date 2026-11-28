@@ -11,6 +11,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "agent_channels.h"
 #include "agent_server.h"
 #include "log.h"
 
@@ -43,7 +44,7 @@ std::vector<uint8_t> bytes_of(const T &v) {
 
 const char *const kHelp =
 	"ERROR: commands: ldstart <path> [args], modstun <uid|@name>, modlist, "
-	"reset [runner|exit-vsh|cold-reset|loadexec <path>], status";
+	"reset [runner|exit-vsh|cold-reset|loadexec <path>], status, diag, agent-update";
 
 }  // namespace
 
@@ -157,9 +158,10 @@ void AgentCommands::run(uint64_t client, const std::string &line) {
 		snprintf(text, sizeof(text), "session=%d firmware=%08x mode=%s reset=%s handles=%zu",
 			server_->sessionUp() ? 1 : 0, server_->firmware(), server_->gameMode() ? "game" : "xmb", ops.c_str(),
 			server_->openHandles());
-		return finish(client, text);
+		return finish(client, std::string(text) + (channels_ ? channels_->describe() : ""));
 	}
-	if (!server_->sessionUp() && (cmd == "ldstart" || cmd == "modstun" || cmd == "modlist" || cmd == "reset")) {
+	if (!server_->sessionUp() && (cmd == "ldstart" || cmd == "modstun" || cmd == "modlist" || cmd == "reset" ||
+		cmd == "diag" || cmd == "agent-update")) {
 		return finish(client, "ERROR: no session");
 	}
 	if (cmd == "ldstart") {
@@ -268,6 +270,25 @@ void AgentCommands::run(uint64_t client, const std::string &line) {
 			int32_t ret = 0;
 			if (!m || !m->read(0, &ret)) return finish(client, "ERROR: reset " + op + " timed out (no reply)");
 			finish(client, ret == 0 ? std::string("OK") : "ERROR: reset " + op + ": " + hex(ret));
+		});
+		return;
+	}
+	if (cmd == "diag") {
+		// AGT-09: the rx thread of G answers, also while the work thread is busy.
+		server_->request(PNOU_A_DIAG, {}, 3000, [this, client](const Message *m) {
+			int32_t ret = 0;
+			if (!m || !m->read(0, &ret)) return finish(client, "ERROR: diag timed out (no reply): the agent rx thread or the link is stuck");
+			finish(client, std::string(m->payload.begin() + sizeof(ret), m->payload.end()));
+		});
+		return;
+	}
+	if (cmd == "agent-update") {
+		// AGT-08: G copies host0:/psp/pnou_agent.prx over its own file. "reset runner" starts it.
+		server_->request(PNOU_A_UPDATE, {}, 30000, [this, client](const Message *m) {
+			int32_t ret = 0;
+			if (!m || !m->read(0, &ret)) return finish(client, "ERROR: agent-update timed out (no reply)");
+			if (ret < 0) return finish(client, "ERROR: agent-update: " + hex(ret));
+			finish(client, "OK " + std::to_string(ret) + " bytes written to " PNOU_AGENT_SELF ". Do 'reset runner' to start it.");
 		});
 		return;
 	}

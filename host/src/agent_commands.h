@@ -9,10 +9,13 @@
 #include <vector>
 
 class AgentServer;
+class AgentChannels;
 
 class AgentCommands {
 public:
 	explicit AgentCommands(AgentServer *server) : server_(server) {}
+	// status shows the channel counters (credit / out / from PSP / to PSP / credit got).
+	void setChannels(const AgentChannels *channels) { channels_ = channels; }
 	~AgentCommands();
 
 	// Listens on 127.0.0.1:port (0 = any). Returns false and sets error on failure.
@@ -44,6 +47,7 @@ private:
 	void run(uint64_t client, const std::string &line);
 
 	AgentServer *server_;
+	const AgentChannels *channels_ = nullptr;
 	int listenFd_ = -1;
 	uint16_t port_ = 0;
 	uint64_t nextId_ = 1;

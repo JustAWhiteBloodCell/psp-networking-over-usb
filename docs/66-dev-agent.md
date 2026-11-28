@@ -1,7 +1,7 @@
 # DOC-66: Dev agent
 
-Status: PROTOTYPE. Phases 1 to 4 are done in the host simulation (L2s, `tests/wire/test_agent_sim.py`).
-They have not run on a PSP. Section 11 gives the first L3 procedure.
+Status: PROTOTYPE. Phases 1 to 4 pass in the host simulation (L2s) and on a PSP-1001 with 6.60 PRO
+(L3, 2026-11-27, section 12).
 
 ## 1. Purpose
 
@@ -53,6 +53,8 @@ with its own PID and driver name (AGT-02).
 | AGT-04 | If the `host` I/O driver is already added (PSPLINK), G must not start.                          |
 | AGT-05 | G must not write to the PSP storage. Writes to `host0:` go to the host folder.                    |
 | AGT-06 | G must not stop the boot. `module_start` must return in 100 ms or less. G does its work in its own threads. |
+| AGT-08 | A_UPDATE (development): G must copy `host0:/psp/pnou_agent.prx` over its own file `ms0:/seplugins/psp-nou/pnou_agent.prx` only. It must check the file (ELF or `~PSP`), write `.new`, check the size, then rename. This is the only write of G to the storage (AGT-05). The new G runs after the next LoadExec. `pnou-harness agent-update` uses `pnou_cp.prx` (DEV-40) for the same result with any agent version. |
+| AGT-09 | A_DIAG (development): the rx thread of G must answer at once with its state as text: counters, the waiting call, the semaphores, the USB driver, the work thread and the channels. It must not wait for a lock other than the send lock. |
 | AGT-07 | If the EBOOT of the game is PSPLINK (its path has `/PSPLINK/`, any case), G must not start. In a game, the CFW starts the plugins before the EBOOT modules: AGT-04 alone cannot see PSPLINK yet. |
 
 Caution: A fault in a boot plugin can stop each boot. To recover, hold R at
@@ -261,4 +263,23 @@ at power-on for the PRO recovery menu, which can disable all plugins.
 10. Start PSPLINK from the XMB. The agent must stay out (AGT-07): PSPLINK must work as before.
 
 To remove the agent: `tools/agent_install.py --uninstall`.
+
+## 12. L3 results (2026-11-27, PSP-1001, 6.60 PRO)
+
+| Step of section 11 | Result |
+|--------------------|--------|
+| Install, boot | The agent starts in the XMB. USB device 054c:01ca, high speed. |
+| `up --via agent` | Session in the XMB, LoadExec of the runner, new session in game mode after about 6 s. |
+| `cap_pure`, `cap_tcp`, `cap_apctl` with `--via agent` | Pass. The output is the same as the golden files. cap_tcp 0.7 s. 5 runs of cap_tcp in sequence, no send errors. |
+| `host0:` ioctls | The module loader sends 0x00208006, 0x00208081 and 0x00208082 for each load. G answers "not supported". The loads work. |
+| PSPLINK from the agent (`reset loadexec`) | PSPLINK starts. The agent stays out (AGT-07). `exit` in PSPLINK goes to the XMB, and the agent starts again. |
+| `agent-update` | The agent updates itself through `pnou_cp.prx`, with no card change. |
+
+Faults found and fixed in this run:
+
+1. B1n lost a received transfer when the completion came between two read() calls (UNET-19). Effect: lost channel data and lost commands under load.
+2. B1n sent a zero-length packet, which the PSP refuses (UNET-17, WIRE-06). Effect: one failed send for each 64-multiple message.
+3. D answered the PINGs of a G session from an earlier D. G then did not send A_HELLO. D now answers with BYE when it has no session.
+4. Open: RISK-17 (the agent did not start once after a LoadExec).
+5. Open: D tries to open the device again in a tight loop while the PSP does a LoadExec (several hundred "IN transfer: error" lines). Add a delay to the USB link reconnect.
 

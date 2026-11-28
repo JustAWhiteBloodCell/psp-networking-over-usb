@@ -1,5 +1,7 @@
 #include "wire.h"
 
+#include "pnou_agent.h"
+
 #include "log.h"
 
 MessageBuilder::MessageBuilder(uint8_t type, uint32_t seq, uint16_t flags) {
@@ -107,6 +109,28 @@ const char *pnou_type_name(uint8_t type) {
 	case PNOU_CBSTAT: return "CBSTAT";
 	case PNOU_RES_NTOA: return "RES_NTOA";
 	case PNOU_RES_ATON: return "RES_ATON";
+	// The dev agent (DOC-66 section 4).
+	case PNOU_A_HELLO: return "A_HELLO";
+	case PNOU_IO_OPEN: return "IO_OPEN";
+	case PNOU_IO_CLOSE: return "IO_CLOSE";
+	case PNOU_IO_READ: return "IO_READ";
+	case PNOU_IO_WRITE: return "IO_WRITE";
+	case PNOU_IO_LSEEK: return "IO_LSEEK";
+	case PNOU_IO_DOPEN: return "IO_DOPEN";
+	case PNOU_IO_DREAD: return "IO_DREAD";
+	case PNOU_IO_DCLOSE: return "IO_DCLOSE";
+	case PNOU_IO_GETSTAT: return "IO_GETSTAT";
+	case PNOU_IO_REMOVE: return "IO_REMOVE";
+	case PNOU_IO_MKDIR: return "IO_MKDIR";
+	case PNOU_IO_RMDIR: return "IO_RMDIR";
+	case PNOU_IO_RENAME: return "IO_RENAME";
+	case PNOU_CHAN_DATA: return "CHAN_DATA";
+	case PNOU_CHAN_CREDIT: return "CHAN_CREDIT";
+	case PNOU_MOD_LDSTART: return "MOD_LDSTART";
+	case PNOU_MOD_STUN: return "MOD_STUN";
+	case PNOU_MOD_LIST: return "MOD_LIST";
+	case PNOU_A_RESET: return "A_RESET";
+	case PNOU_EXC: return "EXC";
 	default: return "?";
 	}
 }

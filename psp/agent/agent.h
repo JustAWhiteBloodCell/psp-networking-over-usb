@@ -51,4 +51,9 @@ void agent_chan_credit(const u8 *payload, u32 length);
 int agent_io_init(void);
 void agent_io_exit(void);
 
+/* Diagnostic text for A_DIAG (AGT-09). Each returns the length it wrote. */
+int agent_io_diag(char *out, int max);
+int agent_cmd_diag(char *out, int max);
+int agent_chan_diag(char *out, int max);
+
 #endif

@@ -12,7 +12,7 @@ This document specifies the protocol between Component B (PSP) and Component C
 | WIRE-03 | The device must use VID 0x054C. The PID must not be 0x01C9 (PSPLINK usbhostfs). See Q-01.            |
 | WIRE-04 | The device must operate at USB 2.0 high speed (512-byte packets). Full speed (64-byte) must also work.|
 | WIRE-05 | One message must be one bulk transfer.                                                               |
-| WIRE-06 | If a transfer length is a multiple of the packet size, the sender must send a zero-length packet.    |
+| WIRE-06 | A transfer must not end on a packet boundary with no end mark. A host sender sends a zero-length packet. The PSP cannot (UNET-17): it splits such a message in two transfers. The receiver must join transfers by the header length (WIRE-70). |
 | WIRE-07 | The receiver must post a read buffer of `16 + max_payload` bytes or more.                            |
 
 The PSP is the USB device. The host is the USB host. The host always has one

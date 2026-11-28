@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <arpa/inet.h>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -20,6 +21,7 @@ AgentChannels::AgentChannels(AgentServer *server) : server_(server) {
 	server_->onChanData = [this](uint32_t ch, const uint8_t *d, size_t n) { onData(ch, d, n); };
 	server_->onChanCredit = [this](uint32_t ch, uint32_t bytes) {
 		if (ch < kFirst || ch > kLast) return;
+		chans_[ch].creditGot += bytes;
 		chans_[ch].pspCredit += bytes;
 		if (chans_[ch].pspCredit > server_->pspChanWindow()) chans_[ch].pspCredit = server_->pspChanWindow();
 	};
@@ -110,6 +112,7 @@ void AgentChannels::onSessionEnd() {
 void AgentChannels::onData(uint32_t ch, const uint8_t *data, size_t len) {
 	if (ch < kFirst || ch > kLast || len == 0) return;
 	Chan &c = chans_[ch];
+	c.fromPsp += len;
 	if (c.clientFd < 0) {
 		// As usbhostfs_pc: no client, the data is lost. G gets its credit back.
 		pnou_chan_credit cr{ ch, (uint32_t)len };
@@ -154,7 +157,24 @@ void AgentChannels::readClient(uint32_t ch) {
 	}
 	if (n < 0) return;
 	pnou_chan_hdr h{ ch };
-	if (server_->sendToPsp(PNOU_CHAN_DATA, &h, sizeof(h), buf.data(), (size_t)n)) c.pspCredit -= (uint32_t)n;
+	if (server_->sendToPsp(PNOU_CHAN_DATA, &h, sizeof(h), buf.data(), (size_t)n)) {
+		c.pspCredit -= (uint32_t)n;
+		c.toPsp += (uint64_t)n;
+	}
+}
+
+std::string AgentChannels::describe() const {
+	std::string out;
+	for (uint32_t ch = kFirst; ch <= kLast; ch++) {
+		const Chan &c = chans_[ch];
+		if (c.clientFd < 0 && !c.fromPsp && !c.toPsp) continue;
+		char b[128];
+		snprintf(b, sizeof(b), " ch%u=%u/%zu/%llu/%llu/%llu%s", ch, c.pspCredit, c.out.size(),
+			(unsigned long long)c.fromPsp, (unsigned long long)c.toPsp, (unsigned long long)c.creditGot,
+			c.clientFd >= 0 ? "" : "(no client)");
+		out += b;
+	}
+	return out;
 }
 
 void AgentChannels::dropClient(uint32_t ch) {

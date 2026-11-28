@@ -11,6 +11,7 @@
  */
 #include <pspkernel.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "agent.h"
@@ -33,6 +34,8 @@ static chan g_chans[CHAN_SLOTS];
 static SceUID g_lock = -1;
 static SceUID g_writeLock = -1;      /* one writer at a time: chunks of two writes must not mix */
 static u32 g_hostWindow;
+static u32 g_sent[CHAN_MAX];         /* bytes sent on each channel (for the log) */
+static volatile int g_writersWaiting;  /* writers in pnouAgentChanWrite (AGT-09) */
 
 static void lock(void) { sceKernelWaitSema(g_lock, 1, NULL); }
 static void unlock(void) { sceKernelSignalSema(g_lock, 1); }
@@ -176,8 +179,11 @@ int pnouAgentChanRead(u32 number, void *buf, int max, int timeout_us) {
 /* Writes all len bytes. Returns 0, or <0 if the channel is not open or the session ends. */
 int pnouAgentChanWrite(u32 number, const void *data, int len) {
 	const u8 *p = data;
+	g_writersWaiting++;
 	sceKernelWaitSema(g_writeLock, 1, NULL);
+	g_writersWaiting--;
 	int r = 0;
+	int waits = 0;
 	while (len > 0) {
 		if (!agent_session_up()) {
 			r = -1;
@@ -193,9 +199,16 @@ int pnouAgentChanWrite(u32 number, const void *data, int len) {
 		u32 n = c->hostCredit;
 		const SceUID ready = c->creditReady;
 		if (n == 0) {
+			const u32 ringLen = c->len, unrep = c->unreported;
 			unlock();
 			SceUInt t = 200000;
 			sceKernelWaitSema(ready, 1, &t);
+			if (++waits == 5) {  /* 1 s with no credit: tell the host log once */
+				char text[96];
+				snprintf(text, sizeof(text), "pnou_agent: chan %u write waits for credit (ring %u, unreported %u, sent %u)",
+					(unsigned)number, (unsigned)ringLen, (unsigned)unrep, (unsigned)g_sent[number % CHAN_MAX]);
+				agent_log(text);
+			}
 			continue;
 		}
 		if (n > (u32)len) n = (u32)len;
@@ -207,11 +220,24 @@ int pnouAgentChanWrite(u32 number, const void *data, int len) {
 			r = -1;
 			break;
 		}
+		g_sent[number % CHAN_MAX] += n;
 		p += n;
 		len -= (int)n;
 	}
 	sceKernelSignalSema(g_writeLock, 1);
 	return r;
+}
+
+int agent_chan_diag(char *out, int max) {
+	int n = 0;
+	for (int i = 0; i < CHAN_SLOTS && n < max; i++) {
+		const chan *c = &g_chans[i];
+		if (!c->open) continue;
+		n += snprintf(out + n, max - n, "chan %u len=%u unreported=%u host_credit=%u sent=%u writers_waiting=%d\n",
+			(unsigned)c->number, (unsigned)c->len, (unsigned)c->unreported, (unsigned)c->hostCredit,
+			(unsigned)g_sent[c->number % CHAN_MAX], g_writersWaiting);
+	}
+	return n < max ? n : max;
 }
 
 int agent_chan_init(void) {

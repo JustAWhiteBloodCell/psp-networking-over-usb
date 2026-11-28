@@ -16,6 +16,10 @@ typedef struct pnou_backend {
 	int (*write)(const void *data, int len);
 	/* Reads up to max bytes. Returns the count, 0 on timeout, <0 if the link is down. */
 	int (*read)(void *buf, int max, int timeout_us);
+	/* Optional: driver state for diagnostics. NULL if the backend has none. out[]: attached,
+	 * receive posted, rx length, rx position, send timeouts, send USB errors, last send retcode,
+	 * ReqSend errors. */
+	void (*diag)(u32 out[8]);
 } pnou_backend;
 
 extern const pnou_backend pnou_backend_psplink;

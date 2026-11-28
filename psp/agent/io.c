@@ -16,8 +16,9 @@ static u8 g_reply[AGENT_PAYLOAD];
 static char g_path[2 * PNOU_AGENT_PATH_MAX];
 static int g_added;
 
-static void lock(void) { sceKernelWaitSema(g_ioLock, 1, NULL); }
-static void unlock(void) { sceKernelSignalSema(g_ioLock, 1); }
+static volatile u32 g_ioCalls, g_ioOp;
+static void lock(void) { sceKernelWaitSema(g_ioLock, 1, NULL); g_ioCalls++; }
+static void unlock(void) { g_ioOp = 0; sceKernelSignalSema(g_ioLock, 1); }
 
 static int32_t reply_ret(u32 len) {
 	int32_t r;
@@ -40,6 +41,7 @@ static u32 put_path(u32 off, const char *name) {
 
 /* One call with a fixed part and a path. Returns the reply ret. Holds the lock. */
 static int32_t path_call(u8 type, const void *fixed, u32 flen, const char *name, u32 *len) {
+	g_ioOp = type;
 	const u32 plen = put_path(0, name);
 	if (!plen) return PNOU_SCE_ERRNO(PNOU_PSP_ENAMETOOLONG);
 	u32 rlen = 0;
@@ -281,6 +283,17 @@ static int io_chdir(PspIoDrvFileArg *arg, const char *dir) {
 
 static int io_none(PspIoDrvFileArg *arg) {
 	return PNOU_A_ENOTSUP;
+}
+
+/* AGT-09: g_ioCalls counts the started calls, g_ioOp is the message type that runs. */
+
+int agent_io_diag(char *out, int max) {
+	SceKernelSemaInfo info;
+	memset(&info, 0, sizeof(info));
+	info.size = sizeof(info);
+	if (g_ioLock < 0 || sceKernelReferSemaStatus(g_ioLock, &info) < 0) info.currentCount = -1;
+	return snprintf(out, max, "io lock=%d/%d calls=%u running=0x%02x\n", info.currentCount, info.numWaitThreads,
+		(unsigned)g_ioCalls, (unsigned)g_ioOp);
 }
 
 static PspIoDrvFuncs g_funcs = {

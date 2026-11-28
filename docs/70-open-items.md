@@ -48,7 +48,8 @@
 | RISK-12 | The `psp-wlan` target needs an access point and a network profile on the PSP. The PSP-1000 WLAN is 802.11b only, with WEP or WPA/WPA2-PSK (no WPA3). Many new routers turn off 802.11b. | No expected files without WLAN. | Use one old access point (or a host hotspot with 802.11b and WPA2-PSK) for the tests only. Record its settings. Working setup (2026-11-27): a phone hotspot (Pixel, open, 2.4 GHz side used by the PSP). The VM joins it as a client with the USB RTL8821CU; the VM network itself is isolated, so the AP must reach the VM directly. PSP to VM ping works (high latency from PSP power save). Host hotspot `tools/psp-wlan-ap/psp-ap.sh` (hostapd, hw_mode=b) did NOT work with the RTL8821CU (rtw88): the PSP finds it, gets probe responses, then gives up without sending an auth request, in open, WPA and WPA2, on ch 1 and 6, with all 11b rates basic. A phone could join it. The PSP lists WPA2-only networks as Unsupported. NetworkManager hotspots cannot force 802.11b. |
 | RISK-13 | The firmware pspnet.prx exports about 104 sceNet functions (BPF, interface config). The PPSSPP table and B-u have 8. | A game that imports one of the others gets an unresolved import (0x8002013A). | `tools/check_nids.py` lists them. Add stubs when a game needs one. |
 | RISK-14 | A restores the first 4 words of each hooked function at module stop (DEV-20). If another plugin hooked the same function after A, its hook is lost. | That plugin stops working until the next boot. | Unload A only in the dev loop. |
-| RISK-15 | The B-k and B-u code has run only in the host simulation (L2s). | Faults in USB, PSPLINK, kernel calls and module loading are not found yet. | L3 on the PSP (DOC-65). |
+| RISK-15 | B1n (the native USB driver) ran on a PSP only through the dev agent (2026-11-27). B-k in NATIVE mode has not run on a PSP. | NATIVE mode faults are not found yet. | The first L3 run found UNET-17 and UNET-19 in B1n. Both are fixed in the shared file. Run the native loop (DOC-65 7). |
+| RISK-17 | After a LoadExec from one game to the runner, the agent once did not start (no USB device; the runner was on screen). A power cycle fixed it. Not seen again. | The harness waits 30 s, then fails. | Find the cause in a later L3 run (Q-20). |
 | RISK-16 | The dev agent (G) is resident with 126 KiB of kernel buffers. B-k adds 86 KiB when it loads. | Kernel memory runs out in some games. B-k does not start. | Measure the free kernel memory with G (Q-13). Share the B1n buffers with G, or reduce AGENT_PAYLOAD to 8 KiB. |
 | RISK-09 | USB latency (about 0.25 ms to 1 ms for each round trip) is higher than real WLAN calls.    | Games that do many small calls are slow.   | Measure (TEST-47). Batch calls later if necessary.                        |
 
@@ -56,7 +57,7 @@
 
 | ID   | Question                                                                                                        | Owner | Needed for |
 |------|-----------------------------------------------------------------------------------------------------------------|-------|------------|
-| Q-01 | Which USB PIDs must psp-nou and the dev agent use (now 0x01CB and 0x01CA)? They must not be 0x01C9 (usbhostfs). Find PIDs that no Sony device uses. | -     | WIRE-03    |
+| Q-01 | Which USB PIDs must psp-nou and the dev agent use (now 0x01CB and 0x01CA)? They must not be 0x01C9 (usbhostfs). Find PIDs that no Sony device uses. Note: usb.ids names 054c:01ca "PSP Type C", so 0x01CA is a Sony PID. | -     | WIRE-03    |
 | Q-02 | Which hook point works on ARK-4 and on PRO/ME for module load redirection? Is a CFW load handler available?     | -     | DOC-20 3.2 |
 | Q-03 | Is `sceKernelRegisterThreadEventHandler` available to a kernel module on 6.60/6.61 to see thread deletion?      | -     | UNET-23    |
 | Q-04 | Is one module (A and B together) simpler? Then the USB driver loads for every game.                            | -     | DEC-13     |
@@ -74,4 +75,5 @@
 | Q-17 | What do sceNetResolverPollAsync and sceNetResolverWaitAsync return on a real PSP? PPSSPP does not implement them. B-u returns 1 while running from PollAsync. | - | DOC-30 5.2 |
 | Q-18 | On a real PSP, does a second sceNetApctlConnect during a connect return 0x80410A04? Does Disconnect send DISCONNECT_REQUEST with the old state twice (PPSSPP)? | - | CAP-05 |
 | Q-19 | Does sceKernelLoadModule (kernel) from A's hook load usbnet.prx (a user module) into the user partition, as the utility module does for the firmware files? | - | DOC-20 3 |
+| Q-20 | Why did the agent not start in the runner once (RISK-17)? Do the game.txt plugins fail to load, or does sceUsbStart fail after a fast LoadExec? Use `diag` at the next failure, and the PRO plugin log if any. | - | RISK-17 |
 | Q-11 | What throughput can the PSP USB bus driver give? usbhostfs gives about 5 to 8 MiB/s (to be measured).          | -     | TEST-47    |

@@ -10,6 +10,7 @@
  */
 #include <pspkernel.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #ifdef PNOU_SIM
 #include <stdlib.h>
@@ -57,6 +58,9 @@ static struct {
 	int status;
 } g_call;
 
+/* AGT-09: counters for A_DIAG. */
+static u32 g_rxMsgs, g_rxBytes, g_rxBad, g_txOk, g_txFail;
+
 static u8 g_rx[RX_BUF];
 static u32 g_rxLen;
 static u8 g_tx[TX_BUF];
@@ -89,6 +93,7 @@ int agent_send(u8 type, u32 seq, const void *p1, u32 l1, const void *p2, u32 l2)
 	if (l1) memcpy(g_tx + PNOU_HDR_SIZE, p1, l1);
 	if (l2) memcpy(g_tx + PNOU_HDR_SIZE + l1, p2, l2);
 	const int r = g_be->write(g_tx, PNOU_HDR_SIZE + l1 + l2);
+	if (r < 0) g_txFail++; else g_txOk++;
 	unlock(g_txLock);
 	return r;
 }
@@ -156,8 +161,52 @@ int agent_call(u8 type, const void *p1, u32 l1, const void *p2, u32 l2, void *re
 
 /* ---- receive path ---------------------------------------------------------- */
 
+static int sema_text(char *out, int max, const char *name, SceUID id) {
+	SceKernelSemaInfo info;
+	memset(&info, 0, sizeof(info));
+	info.size = sizeof(info);
+	if (id < 0 || sceKernelReferSemaStatus(id, &info) < 0) return snprintf(out, max, " %s=?", name);
+	return snprintf(out, max, " %s=%d/%d", name, info.currentCount, info.numWaitThreads);
+}
+
+/* AGT-09: the state as text. The rx thread answers at once: it needs no lock but the send lock. */
+static void on_diag(const pnou_hdr *h) {
+	static char text[1024];
+	int n = 0;
+	const int max = sizeof(text);
+	n += snprintf(text + n, max - n, "rx msgs=%u bytes=%u bad=%u buffered=%u tx ok=%u fail=%u pings_unanswered=%d\n",
+		(unsigned)g_rxMsgs, (unsigned)g_rxBytes, (unsigned)g_rxBad, (unsigned)g_rxLen, (unsigned)g_txOk,
+		(unsigned)g_txFail, g_pingsUnanswered);
+	n += snprintf(text + n, max - n, "call waiting=%d seq=%u type=0x%02x status=0x%08x\n", g_call.waiting,
+		(unsigned)g_call.seq, g_call.type, (unsigned)g_call.status);
+	n += snprintf(text + n, max - n, "sema");
+	n += sema_text(text + n, max - n, "lock", g_lock);
+	n += sema_text(text + n, max - n, "tx", g_txLock);
+	n += sema_text(text + n, max - n, "call", g_callLock);
+	n += sema_text(text + n, max - n, "done", g_callDone);
+	n += snprintf(text + n, max - n, "\n");
+	if (g_be->diag) {
+		u32 d[8];
+		g_be->diag(d);
+		n += snprintf(text + n, max - n, "usb attached=%u recv_posted=%u rx_len=%u rx_pos=%u send_timeouts=%u "
+			"send_errors=%u send_req_errors=%u last_retcode=0x%08x\n", (unsigned)d[0], (unsigned)d[1],
+			(unsigned)d[2], (unsigned)d[3], (unsigned)d[4], (unsigned)d[5], (unsigned)d[7], (unsigned)d[6]);
+	}
+	if (n < max) n += agent_io_diag(text + n, max - n);
+	if (n < max) n += agent_cmd_diag(text + n, max - n);
+	if (n < max) n += agent_chan_diag(text + n, max - n);
+	if (n > max - 1) n = max - 1;
+	const int32_t ret = 0;
+	send_msg(PNOU_A_DIAG | PNOU_TYPE_REPLY, h->seq, &ret, sizeof(ret), text, (u32)n);
+}
+
 static void on_message(const pnou_hdr *h, const u8 *payload) {
 	const u8 type = h->type;
+	g_rxMsgs++;
+	if (type == PNOU_A_DIAG) {
+		on_diag(h);
+		return;
+	}
 	if (type == (PNOU_A_HELLO | PNOU_TYPE_REPLY)) {
 		if (h->seq == g_helloSeq && !g_sessionUp) {
 			pnou_agent_hello_reply r;
@@ -203,7 +252,7 @@ static void on_message(const pnou_hdr *h, const u8 *payload) {
 		unlock(g_lock);
 		return;
 	}
-	if (type >= PNOU_MOD_LDSTART && type <= PNOU_A_RESET && g_sessionUp) {
+	if (((type >= PNOU_MOD_LDSTART && type <= PNOU_A_RESET) || type == PNOU_A_UPDATE) && g_sessionUp) {
 		agent_cmd_post(h, payload);
 	}
 }
@@ -216,6 +265,7 @@ static void split_messages(void) {
 		memcpy(&h, g_rx + pos, sizeof(h));
 		if (h.magic != PNOU_MAGIC || h.version != PNOU_VERSION || h.length > AGENT_PAYLOAD) {
 			pos++;  /* WIRE-20: look for the next magic */
+			g_rxBad++;
 			continue;
 		}
 		if (g_rxLen - pos < PNOU_HDR_SIZE + h.length) break;
@@ -238,6 +288,7 @@ static int rx_thread(SceSize args, void *argp) {
 			continue;
 		}
 		g_rxLen += (u32)n;
+		g_rxBytes += (u32)n;
 		split_messages();
 		if (g_rxLen == RX_BUF) g_rxLen = 0;  /* Only junk fills the buffer: drop it. */
 	}

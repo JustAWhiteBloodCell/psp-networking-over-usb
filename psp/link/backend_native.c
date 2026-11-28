@@ -78,15 +78,19 @@ static struct UsbInterface g_intp = { 0xFFFFFFFF, 0, 1 };
 
 static u8 g_rxBuf[BUF_ALLOC] __attribute__((aligned(64)));  /* UNET-10 */
 static u8 g_txBuf[BUF_ALLOC] __attribute__((aligned(64)));
+static u8 g_txTail[64] __attribute__((aligned(64)));  /* WIRE-06: the last byte of a 64-multiple */
 static struct UsbdDeviceReq g_rxReq, g_txReq;
 static SceUID g_evf = -1;
 static volatile int g_attached;
 static volatile int g_rxPosted;
+static volatile int g_rxDone;  /* UNET-19: a completed transfer is in g_rxBuf, not taken yet */
 static int g_rxLen, g_rxPos;   /* data of the last OUT transfer that read() has not given yet */
 static int g_registered, g_busStarted, g_drvStarted, g_activated;
+static u32 g_sendTimeouts, g_sendErrors, g_sendReqErrors, g_lastRetcode;  /* diagnostics */
 
 static int on_recv(struct UsbdDeviceReq *req, int a, int b) {
 	g_rxPosted = 0;
+	g_rxDone = 1;  /* g_rxBuf holds a transfer that read() has not taken yet */
 	sceKernelSetEventFlag(g_evf, EVF_RECV);
 	return 0;
 }
@@ -96,9 +100,10 @@ static int on_send(struct UsbdDeviceReq *req, int a, int b) {
 	return 0;
 }
 
-/* UNET-13: one receive is posted while attached and read() has no data left. */
+/* UNET-13: one receive is posted while attached and read() has no data left. Not while a
+ * completed transfer waits in g_rxBuf: a new receive into the same buffer would lose it (UNET-19). */
 static void post_recv(void) {
-	if (!g_attached || g_rxPosted) return;
+	if (!g_attached || g_rxPosted || g_rxDone) return;
 	sceKernelDcacheWritebackInvalidateRange(g_rxBuf, BUF_ALLOC);  /* UNET-11 */
 	memset(&g_rxReq, 0, sizeof(g_rxReq));
 	g_rxReq.endp = &g_endp[2];
@@ -124,6 +129,7 @@ static int usb_attach(int speed, void *arg2, void *arg3) {
 	g_attached = 1;
 	g_rxLen = g_rxPos = 0;
 	g_rxPosted = 0;
+	g_rxDone = 0;
 	sceKernelClearEventFlag(g_evf, ~(EVF_DETACH | EVF_RECV | EVF_SEND));
 	sceKernelSetEventFlag(g_evf, EVF_ATTACH);
 	return 0;
@@ -132,6 +138,7 @@ static int usb_attach(int speed, void *arg2, void *arg3) {
 static int usb_detach(int arg1, int arg2, int arg3) {
 	g_attached = 0;
 	g_rxPosted = 0;
+	g_rxDone = 0;
 	sceKernelClearEventFlag(g_evf, ~EVF_ATTACH);
 	sceKernelSetEventFlag(g_evf, EVF_DETACH);  /* UNET-15 */
 	return 0;
@@ -221,14 +228,25 @@ static int send_one(const void *data, int len) {
 	g_txReq.size = len;
 	g_txReq.func = on_send;
 	sceKernelClearEventFlag(g_evf, ~EVF_SEND);
-	if (sceUsbbdReqSend(&g_txReq) < 0) return -1;
+	const int q = sceUsbbdReqSend(&g_txReq);
+	if (q < 0) {
+		g_sendReqErrors++;
+		g_lastRetcode = (u32)q;
+		return -1;
+	}
 	u32 bits = 0;
 	SceUInt timeout = SEND_TIMEOUT;
 	if (sceKernelWaitEventFlag(g_evf, EVF_SEND | EVF_DETACH, PSP_EVENT_WAITOR, &bits, &timeout) < 0 || !(bits & EVF_SEND)) {
+		g_sendTimeouts++;
 		sceUsbbdReqCancelAll(&g_endp[1]);
 		return -1;
 	}
-	return g_txReq.retcode < 0 ? -1 : 0;
+	if (g_txReq.retcode < 0) {
+		g_sendErrors++;
+		g_lastRetcode = (u32)g_txReq.retcode;
+		return -1;
+	}
+	return 0;
 }
 
 /* B-k holds its send lock (UNET-12). */
@@ -236,14 +254,18 @@ static int native_write(const void *data, int len) {
 	if (!g_attached || len <= 0 || len > BUF_SIZE) return -1;
 	memcpy(g_txBuf, data, len);
 	sceKernelDcacheWritebackRange(g_txBuf, (len + 63) & ~63);  /* UNET-11 */
-	if (send_one(g_txBuf, len) < 0) return -1;
-	/* WIRE-06: a multiple of 64 is a multiple of the full-speed packet size, and every multiple of
-	 * 512 is one. The extra ZLP after a 64-multiple at high speed is an empty transfer, which the
-	 * host ignores. Thus the speed does not need to be known. */
+	/* WIRE-06: a transfer that is a multiple of the packet size needs an end mark. The PSP refuses a
+	 * zero-length request (sceUsbbdReqSend 0x80243002, seen on a PSP-1001 with 6.60). Thus such a
+	 * message goes as two short transfers: len - 1 bytes, then 1 byte. Both host links split the
+	 * byte stream with the message header (WIRE-70), so the split is not visible to them. A multiple
+	 * of 64 covers both speeds (64 and 512). */
 	if ((len & (PACKET_FS - 1)) == 0) {
-		if (send_one(g_txBuf, 0) < 0) return -1;
+		if (send_one(g_txBuf, len - 1) < 0) return -1;
+		g_txTail[0] = g_txBuf[len - 1];  /* the DMA buffer must be 64-byte aligned */
+		sceKernelDcacheWritebackRange(g_txTail, sizeof(g_txTail));
+		return send_one(g_txTail, 1);
 	}
-	return 0;
+	return send_one(g_txBuf, len);
 }
 
 static int native_read(void *buf, int max, int timeout_us) {
@@ -262,17 +284,22 @@ static int native_read(void *buf, int max, int timeout_us) {
 			return -1;  /* Not attached: B-k sees link loss and waits (DOC-30 3). */
 		}
 	}
-	post_recv();
-	u32 bits = 0;
-	SceUInt t = (SceUInt)timeout_us;
-	if (sceKernelWaitEventFlag(g_evf, EVF_RECV | EVF_DETACH, PSP_EVENT_WAITOR, &bits, &t) < 0) {
-		return 0;  /* timeout */
+	if (!g_rxDone) {
+		post_recv();
+		u32 bits = 0;
+		SceUInt t = (SceUInt)timeout_us;
+		if (sceKernelWaitEventFlag(g_evf, EVF_RECV | EVF_DETACH, PSP_EVENT_WAITOR, &bits, &t) < 0) {
+			return 0;  /* timeout */
+		}
+		if (bits & EVF_DETACH) {
+			sceKernelClearEventFlag(g_evf, ~EVF_DETACH);
+			return -1;  /* UNET-15 */
+		}
+		if (!g_rxDone) return 0;
 	}
-	if (bits & EVF_DETACH) {
-		sceKernelClearEventFlag(g_evf, ~EVF_DETACH);
-		return -1;  /* UNET-15 */
-	}
+	/* Take the completed transfer (UNET-19). */
 	sceKernelClearEventFlag(g_evf, ~EVF_RECV);
+	g_rxDone = 0;
 	if (g_rxReq.retcode < 0 || g_rxReq.recvsize <= 0) {
 		post_recv();
 		return 0;  /* cancelled or empty (a ZLP) */
@@ -283,9 +310,24 @@ static int native_read(void *buf, int max, int timeout_us) {
 	return native_read(buf, max, 0);
 }
 
+static void native_diag(u32 out[8]) {
+	out[0] = (u32)g_attached;
+	out[1] = (u32)g_rxPosted;
+	out[2] = (u32)g_rxLen;
+	out[3] = (u32)g_rxPos;
+	out[4] = g_sendTimeouts;
+	out[5] = g_sendErrors;
+	out[6] = g_lastRetcode;
+	out[7] = g_sendReqErrors;
+}
+
+#endif
+
+#ifdef PNOU_SIM
+static void native_diag(u32 out[8]) { for (int i = 0; i < 8; i++) out[i] = 0; }
 #endif
 
 const pnou_backend pnou_backend_native = {
 	"native", 0, PNOU_NATIVE_PAYLOAD, 0,
-	native_open, native_close, native_write, native_read,
+	native_open, native_close, native_write, native_read, native_diag,
 };

@@ -97,6 +97,7 @@ int main(int argc, char **argv) {
 	AgentServer server(link.get(), root);
 	AgentCommands commands(&server);
 	AgentChannels channels(&server);
+	commands.setChannels(&channels);
 	if (!commands.listen((uint16_t)base, &error) || !channels.listen((uint16_t)base, &error)) {
 		fprintf(stderr, "pnou-agentd: %s\n", error.c_str());
 		return 1;

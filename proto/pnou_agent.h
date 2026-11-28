@@ -16,6 +16,9 @@
 #define PNOU_AGENT_NAME_MAX   32
 #define PNOU_AGENT_BASE_PORT  10100       /* AGT-51 */
 #define PNOU_AGENT_RUNNER     "ms0:/PSP/GAME/PNOURUN/EBOOT.PBP"  /* AGT-40 */
+#define PNOU_AGENT_SELF       "ms0:/seplugins/psp-nou/pnou_agent.prx"  /* AGT-08, tools/agent_install.py */
+#define PNOU_AGENT_UPDATE_SRC "host0:/psp/pnou_agent.prx"
+#define PNOU_AGENT_SIZE_MAX   (256 * 1024)
 
 enum pnou_agent_type {
 	PNOU_A_HELLO     = 0x40,
@@ -39,6 +42,8 @@ enum pnou_agent_type {
 	PNOU_MOD_LIST    = 0x5A,
 	PNOU_A_RESET     = 0x5B,
 	PNOU_EXC         = 0x5C,
+	PNOU_A_UPDATE    = 0x5D,   /* dev: copy host0:/psp/pnou_agent.prx over the own file (AGT-08) */
+	PNOU_A_DIAG      = 0x5E,   /* dev: state text, answered by the rx thread (AGT-09) */
 };
 
 /* PSP error codes (DOC-66 section 4). I/O errors are 0x80010000 | PSP errno. */
