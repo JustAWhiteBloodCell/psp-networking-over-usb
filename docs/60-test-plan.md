@@ -191,7 +191,7 @@ This table gives the first test cases. Add new cases to the suite of their capab
 | TEST-44 | CAP-15 | L3    | The harness stops C during a blocking sceNetInetRecv.                                  | Returns -1, errno ENETDOWN. No crash.            |
 | TEST-45 | CAP-16 | L3    | sceNetInetRecv with a kernel address as buffer.                                        | Returns -1, errno EFAULT.                        |
 | TEST-46 | CAP-14 | L3    | HTTP GET with firmware sceHttp to the peer http service.                               | Correct body (SYS-08).                           |
-| TEST-47 | CAP-20 | L3    | TCP receive of 50 MiB from tcp-source. Run in NATIVE and PSPLINK mode.                 | Record the values. Target 2 MiB/s or more in NATIVE mode (Q-11). |
+| TEST-47 | CAP-20 | L3    | TCP receive of 50 MiB from tcp-source. Run in NATIVE and PSPLINK mode.                 | Record the values. Target 2 MiB/s or more in NATIVE mode (Q-11). `cap_speed.prx` also sends 10 MiB to tcp-sink and times 200 1-byte echoes. Its `speed:` lines are not compared (TEST-08). |
 | TEST-48 | CAP-18 | L3    | 20 loops of section 4.2 of DOC-65 with no source change.                               | No reset. Free kernel memory is the same after each loop. |
 | TEST-49 | CAP-19 | L3    | Disconnect the USB cable during a blocking recv in NATIVE mode (operator step).        | Returns -1, errno ENETDOWN. New session after the cable is connected. |
 | TEST-60 | all    | L4    | Run pspautotests `tests/net/inet/*` on `psp-wlan` and on `psp-nou`.                    | Same output, except the permitted list (TEST-08).|

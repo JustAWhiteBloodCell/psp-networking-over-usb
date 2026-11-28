@@ -58,8 +58,9 @@ class Sim(unittest.TestCase):
             with open(golden, "w") as f:
                 f.write(out)
         self.assertTrue(os.path.exists(golden), "no golden file: run with PNOU_SIM_UPDATE=1")
+        stable = lambda text: [l for l in text.splitlines() if not l.startswith("speed: ")]  # CAP-20 values
         with open(golden) as f:
-            self.assertEqual(out.splitlines(), f.read().splitlines())
+            self.assertEqual(stable(out), stable(f.read()))
         return out
 
     def test_cap_pure(self):
@@ -75,6 +76,11 @@ class Sim(unittest.TestCase):
         out = self.run_cap("cap_tcp")
         self.assertIn("connect = -1 errno 111", out)
         self.assertIn("recv = -1 errno 11, time in 230..400 ms = 1", out)  # TEST-23
+
+
+    def test_cap_speed(self):
+        out = self.run_cap("cap_speed")
+        self.assertIn("got 52428800 of 52428800 bytes, 0 bad", out)  # TEST-47
 
 
 class ShimHook(unittest.TestCase):
