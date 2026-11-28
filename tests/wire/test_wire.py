@@ -707,5 +707,74 @@ class Resolver(WireTest):
         self.assertEqual(W.s32(m.ret), W.s32(W.RES_ERR_INVALID_HOST))
 
 
+class FakeDns:
+    """A DNS server on 127.0.0.1 that answers A queries from a table (with a CNAME first)."""
+    def __init__(self, table):
+        self.table, self.names = table, []
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+        self.thread.start()
+
+    def loop(self):
+        while True:
+            try:
+                q, peer = self.sock.recvfrom(1500)
+            except OSError:
+                return
+            p, labels = 12, []
+            while q[p]:
+                labels.append(q[p + 1:p + 1 + q[p]].decode())
+                p += 1 + q[p]
+            name, question = ".".join(labels).lower(), q[12:p + 5]
+            self.names.append(name)
+            addr = self.table.get(name)
+            flags = 0x8180 if addr else 0x8183  # NOERROR or NXDOMAIN
+            ans = b""
+            if addr:  # CNAME to the question name, then the A record
+                ans = (b"\xc0\x0c" + struct.pack(">HHIH", 5, 1, 60, 2) + b"\xc0\x0c" +
+                       b"\xc0\x0c" + struct.pack(">HHIH", 1, 1, 60, 4) + socket.inet_aton(addr))
+            self.sock.sendto(q[:2] + struct.pack(">HHHHH", flags, 1, 2 if addr else 0, 0, 0) + question + ans, peer)
+
+    def close(self):
+        self.sock.close()
+
+
+class ResolverDns(WireTest):  # HOST-52
+    def setUp(self):
+        self.dns = FakeDns({"gs.example.test": "67.222.156.250"})
+        self.hosts = tempfile.NamedTemporaryFile("w", suffix=".hosts", delete=False)
+        self.hosts.write("10.20.30.40 hosts.example.test\n")
+        self.hosts.close()
+        self.extra_args = ("--dns", "127.0.0.1", "--dns-port", str(self.dns.port), "--hosts", self.hosts.name)
+        super().setUp()
+
+    def tearDown(self):
+        super().tearDown()
+        self.dns.close()
+        os.unlink(self.hosts.name)
+
+    def test_query_goes_to_dns_server(self):
+        m = self.c.wait(self.c.resolve_send("GS.example.test"), timeout=5)
+        self.assertEqual(m.ret, 0)
+        self.assertEqual(socket.inet_ntoa(m.data[:4]), "67.222.156.250")
+        self.assertEqual(self.dns.names, ["gs.example.test"])
+
+    def test_nxdomain(self):
+        m = self.c.wait(self.c.resolve_send("none.example.test"), timeout=5)
+        self.assertEqual(W.s32(m.ret), W.s32(W.RES_ERR_INVALID_HOST))
+
+    def test_hosts_file_first(self):  # HOST-51: a hosts entry has priority
+        m = self.c.wait(self.c.resolve_send("hosts.example.test"), timeout=5)
+        self.assertEqual(socket.inet_ntoa(m.data[:4]), "10.20.30.40")
+        self.assertEqual(self.dns.names, [])
+
+    def test_address_literal(self):
+        m = self.c.wait(self.c.resolve_send("1.2.3.4"), timeout=5)
+        self.assertEqual(socket.inet_ntoa(m.data[:4]), "1.2.3.4")
+        self.assertEqual(self.dns.names, [])
+
+
 if __name__ == "__main__":
     unittest.main()

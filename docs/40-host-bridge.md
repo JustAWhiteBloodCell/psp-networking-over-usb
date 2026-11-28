@@ -166,6 +166,11 @@ A parked operation is a blocking call that waits for its host socket.
 | HOST-50 | C must read PPSSPP `infra-dns.json` if `--infra-dns <file>` is given. Use the entry for game_id.     |
 | HOST-51 | C must read a hosts file if `--hosts <file>` is given. A hosts entry has priority over infra-dns.   |
 | HOST-52 | If an infra-dns entry gives a DNS server, C must send the query to that server (UDP port 53).        |
+
+Note on HOST-52: `--dns <addr>` also gives the server. Then each RES_NTOA that the hosts file does not
+answer is one DNS A query to it (UDP, `--dns-port`, default 53), with the RES_NTOA timeout and retries.
+An address literal is not queried. RES_ATON still uses the resolver of the host. Done 2026-11-28 (4 tests in
+`test_wire.ResolverDns`; the PSRewired server 67.222.156.250 answers).
 | HOST-53 | C must apply the overrides to the resolver only. C must not change addresses in CONNECT or SENDTO.  |
 | HOST-54 | C must use the RES_NTOA timeout and retries. The total wait must not be more than timeout x retries. |
 | HOST-55 | Error codes must agree with PPSSPP `sceNetResolver.cpp` (for example NO_RECORD 0x80410411).          |

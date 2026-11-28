@@ -1240,6 +1240,8 @@ void Bridge::doResolve(const Message &m) {
 		job.name.assign(name, strnlen(name, r.name_len));
 		timeoutS = r.timeout_s;
 		retries = r.retries;
+		job.timeoutS = timeoutS;
+		job.retries = retries;
 		uint32_t addr;
 		if (resolver_->lookupOverride(job.name, &addr)) {
 			LOGD("bridge: RES_NTOA %s -> %s (hosts file)", job.name.c_str(), ip_to_string(addr).c_str());

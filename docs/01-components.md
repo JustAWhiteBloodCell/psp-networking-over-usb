@@ -60,7 +60,7 @@ Last update: 2026-11-26. Build order steps 1 to 4 are done (section 5).
 | C1 USB link (libusb) | Done, dummy_hcd only | `host/src/link_usb.cpp`. libusb in its own thread, one eventfd to the main loop. L2u (`tests/usb`, 13 tests) against a fake PSP on dummy_hcd: sizes and ZLPs to 64 KiB, order, detach, re-attach, bridge restart, host PING. Clean with ASan and TSan. Not run with a PSP. |
 | C2 to C5 socket calls | Done | SOCKET, BIND, LISTEN, ACCEPT, CONNECT, SENDTO, RECVFROM, SET/GETSOCKOPT, GETNAME, SHUTDOWN, CLOSE, ABORT, POLL, SELECT, INET_TERM. |
 | SENDMSG, RECVMSG, CBSTAT | Not done | The host replies EOPNOTSUPP. XLAT-30 to XLAT-32 and Q-08 are open. |
-| C6 resolver | Partly done | NTOA, ATON, hosts file (HOST-51), timeout (HOST-54). Not done: infra-dns.json (HOST-50, HOST-52). |
+| C6 resolver | Partly done | NTOA, ATON, hosts file (HOST-51), timeout (HOST-54), DNS server from `--dns` (HOST-52). Not done: infra-dns.json (HOST-50). |
 | C7 options | Partly done | `--link`, `--pid`, `--device`, `--ip`, `--dns`, `--ssid`, `--hosts`, `--max-payload`, `--log`, `--ctl-port`. Not done: `--bind`, `--infra-dns`. |
 | HOST-13 host PING | Done | In the USB link. |
 | HOST-20 IP_CHANGED | Not done | |

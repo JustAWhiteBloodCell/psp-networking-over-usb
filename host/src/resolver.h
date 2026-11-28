@@ -15,6 +15,8 @@ struct ResolveJob {
 	bool reverse = false;   // false: name to address (NTOA). true: address to name (ATON).
 	std::string name;       // NTOA input
 	uint32_t addr = 0;      // ATON input, network order
+	uint32_t timeoutS = 0;  // RES_NTOA timeout and retries (HOST-54): the DNS query of HOST-52 uses them
+	uint32_t retries = 0;
 };
 
 struct ResolveResult {
@@ -35,6 +37,10 @@ public:
 	// Returns true and sets addr if the name is in the hosts table (HOST-51).
 	bool lookupOverride(const std::string &name, uint32_t *addr) const;
 
+	// HOST-52: send NTOA lookups as DNS queries (UDP) to this server, not to the host's resolver.
+	// addr is in network order. Set it before the first submit.
+	void setDnsServer(uint32_t addr, uint16_t port = 53) { dnsAddr_ = addr; dnsPort_ = port; }
+
 	void submit(const ResolveJob &job);
 	// The read end of the wake pipe. It is readable when results are ready.
 	int wakeFd() const { return pipe_[0]; }
@@ -44,7 +50,11 @@ private:
 	void workerLoop();
 	ResolveResult run(const ResolveJob &job) const;
 
+	uint32_t queryDns(const ResolveJob &job, uint32_t *addr) const;
+
 	std::map<std::string, uint32_t> hosts_;
+	uint32_t dnsAddr_ = 0;  // 0: getaddrinfo()
+	uint16_t dnsPort_ = 53;
 	std::mutex mutex_;
 	std::condition_variable cv_;
 	std::deque<ResolveJob> jobs_;

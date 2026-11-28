@@ -30,7 +30,8 @@ static void usage() {
 		"  --pid <hex>        USB PID for --link usb (default %04x)\n"
 		"  --device <b>:<a>   USB bus and address for --link usb (default: first found)\n"
 		"  --ip <a.b.c.d>     IP address that the PSP reports (default: host primary IP)\n"
-		"  --dns <a.b.c.d>    DNS address that the PSP reports\n"
+		"  --dns <a.b.c.d>    DNS address that the PSP reports; resolver lookups go to it (HOST-52)\n"
+		"  --dns-port <n>     UDP port of the --dns server (default 53, for tests)\n"
 		"  --ssid <text>      fake SSID (default psp-nou)\n"
 		"  --hosts <file>     extra name-to-address table for the resolver\n"
 		"  --max-payload <n>  largest payload this host accepts (4096..65536)\n"
@@ -42,6 +43,7 @@ static void usage() {
 int main(int argc, char **argv) {
 	std::string linkSpec = "tcp:127.0.0.1:10005";
 	std::string hostsFile;
+	long dnsPort = 53;
 	BridgeConfig config;
 	long ctlPort = -1;
 	UsbLinkOptions usb;
@@ -62,6 +64,9 @@ int main(int argc, char **argv) {
 		} else if (a == "--dns") {
 			config.hasDnsOverride = ip_from_string(value(), &config.dnsOverride);
 			if (!config.hasDnsOverride) { fprintf(stderr, "bad --dns\n"); return 2; }
+		} else if (a == "--dns-port") {
+			dnsPort = strtol(value().c_str(), nullptr, 10);
+			if (dnsPort < 1 || dnsPort > 65535) { fprintf(stderr, "bad --dns-port\n"); return 2; }
 		} else if (a == "--ssid") {
 			config.ssid = value();
 		} else if (a == "--hosts") {
@@ -115,6 +120,9 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 	Resolver resolver;
+	if (config.hasDnsOverride) {
+		resolver.setDnsServer(config.dnsOverride, (uint16_t)dnsPort);  // HOST-52
+	}
 	if (!hostsFile.empty() && !resolver.loadHosts(hostsFile, &error)) {
 		fprintf(stderr, "psp-nou-host: %s\n", error.c_str());
 		return 1;
