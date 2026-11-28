@@ -65,6 +65,19 @@ Do the procedure that follows at module start:
 
 Note: The exact hook functions depend on the CFW. See Q-02.
 
+#### 3.2.1 How A patches a function
+
+| ID      | Requirement                                                                                     |
+|---------|-------------------------------------------------------------------------------------------------|
+| SHIM-15 | If SystemControl exports `sctrlHENHijackFunction` and `sctrlFlushCache` (ARK-4), A must use them. |
+| SHIM-16 | Else (PRO CFW, DEC-25), A must patch the function itself: `j <hook>; nop` in the first 2 words. If A needs the original function, it must make a trampoline: the 2 saved words, then `j <function + 8>; nop`. |
+| SHIM-17 | A must not make a trampoline if one of the 2 saved words is a jump, a branch, `syscall`, `break` or `eret`. Then A must not hook that function (section 6). A hook that needs no original function (WLAN state, netconf) needs no trampoline. |
+| SHIM-18 | After each patch, A must write back and invalidate the data cache and invalidate the instruction cache. |
+
+Note: SHIM-16 assumes that no code branches to the first 2 words of a hooked function from
+inside it. This is true for usual compiler output. The instruction part is in `psp/shim/hook.c`;
+`tests/sim/hook_tests.c` tests it on the host.
+
 ### 3.3 Start and stop of redirected modules
 
 The utility module calls start and stop for each file. B gets each call.

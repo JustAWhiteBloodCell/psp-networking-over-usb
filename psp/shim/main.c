@@ -10,10 +10,13 @@
 #include <pspkernel.h>
 #include <pspsdk.h>
 #include <psputility.h>
+#include <psputilsforkernel.h>
 #include <psputility_netconf.h>
 #include <stdlib.h>
 #include <string.h>
 #include <systemctrl.h>
+
+#include "hook.h"
 
 PSP_MODULE_INFO("usbnet_shim", 0x1007, 1, 0);
 
@@ -94,28 +97,76 @@ static void load_config(SceSize args, const char *argp) {
 /* ---- hooks: save the first words of each function, so module_stop can put them back (DEV-20) ---- */
 
 #define MAX_HOOKS 10
+#define NID_HIJACK_FUNCTION 0xDB39A3EC  /* sctrlHENHijackFunction: ARK-4 has it, PRO does not */
+#define NID_FLUSH_CACHE     0x17691875  /* sctrlFlushCache: same */
+
 typedef struct hook {
 	u32 addr;
 	u32 saved[4];
-	SctrlFunctionPatchData patch;
+	SctrlFunctionPatchData patch;               /* for sctrlHENHijackFunction */
+	u32 tramp[HOOK_TRAMP_WORDS];                /* for the own hook (hook.c) */
 } hook;
 static hook g_hooks[MAX_HOOKS];
 static int g_hookCount;
+static int g_cfwHijack = -1;  /* -1 not checked, 0 own hooks, 1 CFW hooks */
 
-static void *hijack(u32 addr, void *func) {
+/* The import of a function that the CFW does not export is not linked: do not call it. */
+static int cfw_has(u32 nid) {
+	return sctrlHENFindFunction("SystemControl", "SystemCtrlForKernel", nid) != 0;
+}
+
+static void flush_caches(void) {
+	if (g_cfwHijack == 1) {
+		sctrlFlushCache();
+	} else {
+		sceKernelDcacheWritebackInvalidateAll();
+		sceKernelIcacheInvalidateAll();
+	}
+}
+
+/*
+ * Hooks the function at addr. Returns the original function (a trampoline for the own hook), or
+ * NULL. want_orig: the caller calls the original; then a hook with no original is not made.
+ */
+static void *hijack2(u32 addr, void *func, int want_orig) {
 	if (!addr || g_hookCount >= MAX_HOOKS) {
 		return NULL;
 	}
 	for (int i = 0; i < g_hookCount; i++) {
 		if (g_hooks[i].addr == addr) return NULL;  /* User and kernel exports can be one function. */
 	}
-	hook *h = &g_hooks[g_hookCount++];
-	h->addr = addr;
+	if (g_cfwHijack < 0) {
+		g_cfwHijack = cfw_has(NID_HIJACK_FUNCTION) && cfw_has(NID_FLUSH_CACHE);
+	}
+	hook *h = &g_hooks[g_hookCount];
 	memcpy(h->saved, (void *)addr, sizeof(h->saved));
 	void *orig = NULL;
-	sctrlHENHijackFunction(&h->patch, (void *)addr, func, &orig);
-	sctrlFlushCache();
+	if (g_cfwHijack == 1) {
+		sctrlHENHijackFunction(&h->patch, (void *)addr, func, &orig);
+	} else {
+		u32 patch[2];
+		if (hook_build(addr, h->saved, (u32)func, (u32)h->tramp, want_orig, patch, h->tramp) < 0) {
+			return NULL;  /* DOC-20 6: no hook. The firmware function stays. */
+		}
+		if (want_orig) {
+			orig = h->tramp;
+		}
+		volatile u32 *t = (volatile u32 *)addr;
+		t[0] = patch[0];
+		t[1] = patch[1];
+	}
+	h->addr = addr;
+	g_hookCount++;
+	flush_caches();
 	return orig;
+}
+
+static void *hijack(u32 addr, void *func) {
+	return hijack2(addr, func, 1);
+}
+
+static void hijack_no_orig(u32 addr, void *func) {
+	hijack2(addr, func, 0);
 }
 
 static void unhook_all(void) {
@@ -123,7 +174,7 @@ static void unhook_all(void) {
 		memcpy((void *)g_hooks[i].addr, g_hooks[i].saved, sizeof(g_hooks[i].saved));
 	}
 	g_hookCount = 0;
-	sctrlFlushCache();
+	flush_caches();
 }
 
 /* ---- WLAN state (SHIM-03, SHIM-04) ---- */
@@ -297,8 +348,8 @@ int module_start(SceSize args, void *argp) {
 	}
 	g_loadLock = sceKernelCreateSema("usbnet_shim", 0, 1, 1, NULL);
 	if (g_cfg.wlan_force) {
-		hijack(sctrlHENFindFunction("sceWlan_Driver", "sceWlanDrv", NID_WLAN_SWITCH_STATE), wlan_on);
-		hijack(sctrlHENFindFunction("sceWlan_Driver", "sceWlanDrv", NID_WLAN_POWER_ON), wlan_on);
+		hijack_no_orig(sctrlHENFindFunction("sceWlan_Driver", "sceWlanDrv", NID_WLAN_SWITCH_STATE), wlan_on);
+		hijack_no_orig(sctrlHENFindFunction("sceWlan_Driver", "sceWlanDrv", NID_WLAN_POWER_ON), wlan_on);
 	}
 	/* Q-02: the hook point. Both module manager entries go to the same check. */
 	const u32 kernelLoad = sctrlHENFindFunction("sceModuleManager", "ModuleMgrForKernel", NID_LOAD_MODULE);
@@ -311,10 +362,10 @@ int module_start(SceSize args, void *argp) {
 	}
 	/* DOC-20 6: a hook target is not found. A does not redirect; the firmware stack loads. */
 	if (g_cfg.netconf) {
-		hijack(sctrlHENFindFunction("sceUtility_Driver", "sceUtility", NID_NETCONF_INIT_START), netconf_init_start);
-		hijack(sctrlHENFindFunction("sceUtility_Driver", "sceUtility", NID_NETCONF_UPDATE), netconf_update);
-		hijack(sctrlHENFindFunction("sceUtility_Driver", "sceUtility", NID_NETCONF_GET_STATUS), netconf_get_status);
-		hijack(sctrlHENFindFunction("sceUtility_Driver", "sceUtility", NID_NETCONF_SHUTDOWN), netconf_shutdown_start);
+		hijack_no_orig(sctrlHENFindFunction("sceUtility_Driver", "sceUtility", NID_NETCONF_INIT_START), netconf_init_start);
+		hijack_no_orig(sctrlHENFindFunction("sceUtility_Driver", "sceUtility", NID_NETCONF_UPDATE), netconf_update);
+		hijack_no_orig(sctrlHENFindFunction("sceUtility_Driver", "sceUtility", NID_NETCONF_GET_STATUS), netconf_get_status);
+		hijack_no_orig(sctrlHENFindFunction("sceUtility_Driver", "sceUtility", NID_NETCONF_SHUTDOWN), netconf_shutdown_start);
 		g_origCheckNetParam = hijack(sctrlHENFindFunction("sceUtility_Driver", "sceUtility", NID_CHECK_NET_PARAM), check_net_param);
 	}
 	return 0;

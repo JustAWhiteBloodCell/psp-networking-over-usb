@@ -1,5 +1,5 @@
 TARGET = usbnet_shim
-OBJS = main.o
+OBJS = main.o hook.o
 
 INCDIR = ../include ../../proto
 CFLAGS = -Os -G0 -Wall -Werror -fno-pic -std=gnu99

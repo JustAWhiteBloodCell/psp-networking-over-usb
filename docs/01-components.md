@@ -77,7 +77,7 @@ No part has run on a PSP yet (RISK-15). All parts build with psp-gcc with no war
 | CTL restart commands (DOC-10 10) | Done, simulation only | B-k `ctl.c` (EXIT_VSH, LOADEXEC, COLD_RESET; one define each, `make CTL=0` removes all), bridge `--ctl-port`, `tools/pnou_ctl.py`, `pnou-harness reset --ctl`. Not run on a PSP. |
 | B-u `psp/usbnet` | Built, simulated | 23 KiB, no libc (DEC-21). 60 of 76 NIDs implemented. `tools/check_nids.py`: 53 NIDs the same as PSPSDK, 0 different. |
 | B-u gaps | Not done | Sendmsg, Recvmsg (EOPNOTSUPP), Tcpcbstat, Udpcbstat, apctl scan and BSS calls (UNSUP stubs), UNET-23 cancel on thread delete. |
-| A `psp/shim` | Built | WLAN state, load redirection (DEC-20), netconf, CheckNetParam. Not run: Q-02, Q-19. GetNetParam is not done. |
+| A `psp/shim` | Built | WLAN state, load redirection (DEC-20), netconf, CheckNetParam. Hooks with the CFW (ARK-4) or its own (PRO, DEC-25; `hook.c` tested on the host). Not run: Q-02, Q-19. GetNetParam is not done. |
 | L `psp/tests` | Built, simulated | cap_pure, cap_apctl, cap_tcp. Other capabilities: not done. |
 | H `tools/harness` | Built | run, watch, reset, gen-expected, `--shim`, `--dry-run`. Not run with a PSP. |
 | K `pnou_cp.prx` and the native loop | Not done | Needs the NATIVE backend. |

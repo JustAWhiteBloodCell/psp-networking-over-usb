@@ -28,6 +28,7 @@
 | DEC-22 | Compile the PSP code also for the host (L2s, tests/sim).      | Most faults in B-k and B-u are found with no PSP, and with sanitizers.                  | Test the PSP code only on the PSP.                                                    |
 | DEC-23 | Restart commands (CTL) in B-k, each one in or out of the build by a define (DOC-10 section 10). | NATIVE mode has no `pspsh reset`. Three operations are sufficient: XMB, start an EBOOT, full reboot. A release build has none. | A run-time switch in `psp-nou.ini`. The code stays in the module, and a wrong ini enables it. |
 | DEC-24 | Test C1 with a fake PSP: a FunctionFS gadget on dummy_hcd, relayed to TCP (L2u). Detach is the host device with authorized=0. | The USB host side (libusb, usbfs, ZLPs, detach) is tested with no PSP. The PSP side of the tests is the wire client or L2s. | Wait for the PSP. Or a USB/IP device: no host controller driver, so no real detach. UDC unbind as detach: FunctionFS does not bind again. |
+| DEC-25 | A has its own function hook (SHIM-16), used when the CFW has no `sctrlHENHijackFunction`. | The test PSP probably runs PRO CFW. PRO's SystemControl exports sctrlHENFindFunction, sctrlKernelExitVSH, sctrlKernelLoadExecVSHMs2 and sctrlKernelRand with the same NIDs as ARK-4, but not sctrlHENHijackFunction, sctrlFlushCache or sctrlGetInitPARAM (procfw SystemControl/exports.exp). | Require ARK-4. Or a PRO-only build. |
 
 ## 2. Risks
 

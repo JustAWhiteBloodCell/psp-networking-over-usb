@@ -77,6 +77,15 @@ class Sim(unittest.TestCase):
         self.assertIn("recv = -1 errno 11, time in 230..400 ms = 1", out)  # TEST-23
 
 
+class ShimHook(unittest.TestCase):
+    def test_own_hook_instructions(self):  # DEC-25: the hook of A on a CFW with no sctrlHENHijackFunction
+        exe = os.path.join(SIM_DIR, "shim_hook_tests")
+        self.assertTrue(os.path.exists(exe), exe)
+        r = subprocess.run([exe], capture_output=True, text=True, timeout=10)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertRegex(r.stdout, r"\[DONE\] \d+ checks, 0 failed")
+
+
 class SimCtl(unittest.TestCase):
     """DOC-10 section 10 with the real B-k code (WIRE-90 to WIRE-95). The simulated restart functions
     write "sim: ctl ..." to stderr and exit with status 70 + op (tests/sim/psp_sim.c)."""

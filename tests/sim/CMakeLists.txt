@@ -46,3 +46,8 @@ foreach(v "" _exitonly _noctl)
   add_executable(idle${v}_sim idle_main.c $<TARGET_OBJECTS:psp_sim> $<TARGET_OBJECTS:psp_sim_link${v}>)
   target_link_libraries(idle${v}_sim PRIVATE Threads::Threads)
 endforeach()
+
+# The own hook of A (psp/shim/hook.c): pure instruction code, tested on the host (DEC-25).
+add_executable(shim_hook_tests hook_tests.c ${PSP}/shim/hook.c)
+target_include_directories(shim_hook_tests PRIVATE ${PSP}/shim)
+add_test(NAME shim_hook COMMAND shim_hook_tests)
