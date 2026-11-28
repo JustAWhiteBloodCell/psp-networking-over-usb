@@ -196,6 +196,11 @@ Tests on a real PSP use `tools/harness/pnou_harness.py`. See
 
 ## License
 
-The host bridge contains PPSSPP code (`host/third_party/ppsspp/`) and is GPL version 2 or later.
+psp-nou is free software under the GNU General Public License, version 3 or (at your option) any later
+version ([LICENSE](LICENSE)). It comes with no warranty. The host bridge contains PPSSPP code (GPL 2.0 or
+later) and the PSP kernel modules use the PRO CFW headers (GPL 3.0 or later): see
+[THIRD_PARTY.md](THIRD_PARTY.md).
+
+Copyright (C) 2026 psp-nou contributors.
 
 Not affiliated with Sony, PPSSPP, PRO CFW or any game server.

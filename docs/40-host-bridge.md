@@ -25,8 +25,8 @@ Note on HOST-04: `NetInetConstants.cpp` uses only `hleLogError`, `Log::` and
 `StringFromFormat` from PPSSPP. Supply them in one shim header,
 `host/third_party/ppsspp/ppsspp_shim.h`. Do not change the PPSSPP files.
 
-PPSSPP uses the GPL version 2 or later. Thus, Component C uses
-the GPL version 2 or later. See DEC-12.
+PPSSPP uses the GPL version 2 or later. All of psp-nou, with Component C, uses
+the GPL version 3 or later. See DEC-12 and DEC-27.
 
 ## 3. Structure
 
