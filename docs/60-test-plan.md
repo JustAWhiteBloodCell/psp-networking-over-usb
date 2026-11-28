@@ -198,5 +198,11 @@ This table gives the first test cases. Add new cases to the suite of their capab
 | TEST-70 | CAP-13 | L5    | A game from infra-dns.json with a known working revival server.                        | The game logs in.                                |
 | TEST-71 | CAP-14 | L5    | A homebrew HTTP client (for example a web browser homebrew).                           | Pages load.                                      |
 
+Note on TEST-70 (2026-11-28, first L5 result): SOCOM U.S. Navy SEALs Fireteam Bravo 2 (USA, .cso from
+`ms0:/ISO/`) went online through psp-nou on a PSP-1001 with 6.60 PRO, two sessions. A loaded from `game.txt`;
+B-k used the agent link (DEV-51); the host ran `psp-nou-host --link tcp:127.0.0.1:10105 --dns 67.222.156.250`
+(PSRewired, HOST-52 in place of infra-dns.json). The game held TCP connections to the revival server (ports
+10077 and 11001) and the operator played online. The A diagnostic file was not read.
+
 Note: TEST-44 replaces a cable test in PSPLINK mode. Stop C to make link loss.
 Do not disconnect the cable in PSPLINK mode, because PSPLINK also uses it.
