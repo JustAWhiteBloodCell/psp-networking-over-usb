@@ -7,6 +7,7 @@
 #         PSP_AP_PSK defaults to aaaaaaaa (test-only AP).
 #         PSP_AP_SEC = mixed (default: WPA-TKIP + WPA2-AES) | wpa (WPA-TKIP)
 #                      | wpa-aes (WPA-AES) | wpa2 (WPA2-AES) | open
+#         PSP_AP_DEBUG=1 logs every frame hostapd receives (hostapd -dd).
 #         The PSP lists WPA2-only networks as "Unsupported"; use mixed or wpa.
 # Stop with Ctrl-C; the interface goes back to NetworkManager.
 #
@@ -40,7 +41,12 @@ cleanup() {
   nmcli dev set "$WLAN" managed yes
   rm -rf "$RUN"
 }
-trap cleanup EXIT INT TERM
+if [ -e "$RUN" ]; then
+  echo "$RUN exists: another psp-ap.sh is running or did not clean up. Stop it, or remove $RUN." >&2
+  exit 1
+fi
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 
 mkdir -p "$RUN"
 chmod 700 "$RUN"
@@ -79,6 +85,10 @@ ssid=$SSID
 hw_mode=b
 channel=$CHANNEL
 ieee80211n=0
+ieee80211ac=0
+# The PSP marks all four 11b rates as basic; hostapd's default is 1 and 2 only.
+supported_rates=10 20 55 110
+basic_rates=10 20 55 110
 wmm_enabled=0
 auth_algs=1
 ignore_broadcast_ssid=0
@@ -95,7 +105,9 @@ chmod 600 "$RUN/hostapd.conf"
 
 # hostapd first: it brings the link up in AP mode; then IP, DHCP, NAT.
 : >"$RUN/hostapd.log"
-hostapd -B -P "$RUN/hostapd.pid" -f "$RUN/hostapd.log" "$RUN/hostapd.conf" || {
+HAPD_DEBUG=()
+[ -n "${PSP_AP_DEBUG:-}" ] && HAPD_DEBUG=(-dd -t)   # log every received mgmt frame
+hostapd "${HAPD_DEBUG[@]}" -B -P "$RUN/hostapd.pid" -f "$RUN/hostapd.log" "$RUN/hostapd.conf" || {
   echo "hostapd failed:" >&2; cat "$RUN/hostapd.log" >&2; exit 1; }
 
 ip addr flush dev "$WLAN"
