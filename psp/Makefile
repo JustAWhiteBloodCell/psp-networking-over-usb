@@ -3,7 +3,7 @@
 #   make stage    copy the .prx files to ../build/ (served as host0:/ by usbhostfs_pc, DOC-65)
 #   make clean
 #   make CTL=0    release build: B-k has no restart commands (DOC-10 section 10)
-MODULES = link usbnet shim agent
+MODULES = link usbnet shim agent runner
 CTL ?= 1
 TESTS = $(wildcard tests/cap_*)
 STAGE = ../build
@@ -24,6 +24,9 @@ shim: link
 agent:
 	$(MAKE) -C agent
 
+runner:
+	$(MAKE) -C runner
+
 $(TESTS):
 	$(MAKE) -C $@
 
@@ -31,6 +34,8 @@ stage: all
 	mkdir -p $(STAGE)/psp $(STAGE)/tests
 	cp link/usbnet_link.prx usbnet/usbnet.prx shim/usbnet_shim.prx shim/stub/usbnet_stub.prx agent/pnou_agent.prx $(STAGE)/psp/
 	for t in $(TESTS); do cp $$t/$$(basename $$t).prx $(STAGE)/tests/; done
+	mkdir -p $(STAGE)/psp/PNOURUN
+	cp runner/EBOOT.PBP $(STAGE)/psp/PNOURUN/
 
 clean:
 	for d in $(MODULES) $(TESTS); do $(MAKE) -C $$d clean; done

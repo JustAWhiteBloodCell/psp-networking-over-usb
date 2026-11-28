@@ -11,7 +11,9 @@
 #include <pspkernel.h>
 #include <stdint.h>
 #include <string.h>
-#ifndef PNOU_SIM
+#ifdef PNOU_SIM
+#include <stdlib.h>
+#else
 #include <pspctrl.h>
 #include <pspinit.h>
 #include <pspmodulemgr.h>
@@ -292,12 +294,29 @@ static int skip_requested(void) {
 #endif
 }
 
-/* AGT-04: PSPLINK has the "host" driver and the USB port. */
+static int lower(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }
+
+/* 1 if text has part, with no regard to case. */
+static int has_part(const char *text, const char *part) {
+	for (; text && *text; text++) {
+		int i = 0;
+		while (part[i] && lower((unsigned char)text[i]) == part[i]) i++;
+		if (!part[i]) return 1;
+	}
+	return 0;
+}
+
+/*
+ * AGT-04: PSPLINK has the "host" driver and the USB port. In a game, the CFW loads the plugins
+ * (game.txt) before the modules of the EBOOT: then USBHostFS is not loaded yet, but the EBOOT path
+ * tells that the game is PSPLINK (AGT-07).
+ */
 static int psplink_loaded(void) {
 #ifdef PNOU_SIM
-	return 0;
+	return has_part(getenv("PNOU_SIM_INITFILE"), "/psplink/");
 #else
-	return sceKernelFindModuleByName("USBHostFS") != NULL;
+	if (sceKernelFindModuleByName("USBHostFS") != NULL) return 1;
+	return has_part(sceKernelInitFileName(), "/psplink/");
 #endif
 }
 

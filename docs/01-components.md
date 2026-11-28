@@ -25,6 +25,7 @@ Update this register when the status of a component changes.
 | R   | pnou-peer        | Host          | Python 3       | DOC-60 4   | PROTOTYPE | none              | (is a test tool)          |
 | L   | pnoutest library and test modules | PSP user | C, PSPSDK | DOC-60 5 | PROTOTYPE | B              | (is a test tool)          |
 | G   | pnou_agent.prx   | PSP kernel    | C, PSPSDK      | DOC-66     | PROTOTYPE | P                 | AGT tests (L2s, L3)       |
+| G1  | PNOURUN EBOOT    | PSP user      | C, PSPSDK      | DOC-66 7   | PROTOTYPE | G                 | DOC-66 section 11 (L3)    |
 | D   | pnou-agentd      | Host          | C++17, libusb  | DOC-66     | PROTOTYPE | P                 | AGT tests (L2s)           |
 | K   | pnou_cp.prx      | PSP user      | C, PSPSDK      | DOC-65 7   | DESIGN | PSPLINK           | (is a test tool)          |
 

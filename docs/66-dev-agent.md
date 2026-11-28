@@ -1,7 +1,7 @@
 # DOC-66: Dev agent
 
-Status: PROTOTYPE. Phases 1 to 3 are done in the host simulation (L2s, `tests/wire/test_agent_sim.py`).
-They have not run on a PSP (section 10).
+Status: PROTOTYPE. Phases 1 to 4 are done in the host simulation (L2s, `tests/wire/test_agent_sim.py`).
+They have not run on a PSP. Section 11 gives the first L3 procedure.
 
 ## 1. Purpose
 
@@ -53,6 +53,7 @@ with its own PID and driver name (AGT-02).
 | AGT-04 | If the `host` I/O driver is already added (PSPLINK), G must not start.                          |
 | AGT-05 | G must not write to the PSP storage. Writes to `host0:` go to the host folder.                    |
 | AGT-06 | G must not stop the boot. `module_start` must return in 100 ms or less. G does its work in its own threads. |
+| AGT-07 | If the EBOOT of the game is PSPLINK (its path has `/PSPLINK/`, any case), G must not start. In a game, the CFW starts the plugins before the EBOOT modules: AGT-04 alone cannot see PSPLINK yet. |
 
 Caution: A fault in a boot plugin can stop each boot. To recover, hold R at
 power-on. The PRO recovery menu can disable plugins. AGT-03 is a second method.
@@ -142,7 +143,7 @@ mode (Q-15). Thus, the test modules run in the runner EBOOT, not in the XMB.
 |--------|--------------------------------------------------------------------------------------------------|
 | AGT-40 | A_RESET op 0 must start the runner EBOOT with LoadExec. The path comes from the G start argument. Default: `ms0:/PSP/GAME/PNOURUN/EBOOT.PBP`. |
 | AGT-41 | A_RESET ops 1 to 3 must do the CTL operations of DOC-10 section 10. WIRE-93 and WIRE-94 apply.   |
-| AGT-42 | The runner EBOOT must do nothing. It must exit when the operator pushes HOME.                     |
+| AGT-42 | The runner EBOOT must do nothing. It must exit when the operator pushes HOME. It must keep its heap small (64 KiB): the test modules need the user memory. |
 | AGT-43 | A_HELLO must tell if G runs in the XMB or in a game (`sceKernelInitKeyConfig`).                   |
 
 ## 8. Channels
@@ -233,4 +234,31 @@ Phase 3 status (2026-11-27):
 
 Note: The ASan runs found a lost SIGTERM in the main loop of D and of psp-nou-host (a signal between
 the stop check and `poll`). Both now wait with `ppoll` and the stop signals blocked outside it.
+
+Phase 4 status (2026-11-27):
+
+| Item | Status |
+|------|--------|
+| AGT-03 (hold L), AGT-04, AGT-07 (not in the PSPLINK game) | Done. AGT-07 is tested in L2s. AGT-03 needs L3. |
+| Runner EBOOT `psp/runner/` (G1), staged as `build/psp/PNOURUN/EBOOT.PBP` | Done. Not run on a PSP. |
+| `tools/agent_install.py`: copies G and the runner, edits the PRO or ARK-4 plugin list | Done. 9 tests on fake cards (`tests/wire/test_agent_install.py`). |
+| L3: the procedure of section 11 | Not done. |
+
+## 11. First run on a PSP (L3)
+
+Caution: The agent then starts at each boot. Hold L at power-on to keep it out once (AGT-03). Hold R
+at power-on for the PRO recovery menu, which can disable all plugins.
+
+1. Build and stage: `make -C psp stage`.
+2. Put the memory stick in the host reader. Mount it.
+3. Do `tools/agent_install.py --dry-run`. Examine the actions. Then do `tools/agent_install.py`.
+4. Unmount the card. Put it in the PSP. Restart the PSP.
+5. In the virtual machine, pass through USB device 054c:01ca (the agent). Keep 054c:01c9 for PSPLINK.
+6. Do `tools/harness/pnou_harness.py up --via agent`. It must show the session, then start the runner.
+7. Do `tools/harness/pnou_harness.py run cap_pure --via agent`. Compare with the PSPLINK result.
+8. Read `agentd.log` in the run folder. Find the `host0: ioctl` and `devctl` lines (AGT-20).
+9. Do `tools/harness/pnou_harness.py run cap_tcp --via agent` (B-k over the agent channel, DEV-51).
+10. Start PSPLINK from the XMB. The agent must stay out (AGT-07): PSPLINK must work as before.
+
+To remove the agent: `tools/agent_install.py --uninstall`.
 

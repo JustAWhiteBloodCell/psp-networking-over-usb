@@ -7,3 +7,4 @@ psp/**/*.elf
 psp/**/*.prx
 psp/usbnet/usbnet_link.S
 psp/**/PARAM.SFO
+psp/**/EBOOT.PBP

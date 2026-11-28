@@ -369,6 +369,29 @@ class AgentStack(AgentBase):
 
 
 
+class AgentBoot(AgentBase):
+    """AGT-04, AGT-07: in the PSPLINK game, the agent does not start (it would take the USB port)."""
+
+    def start(self, initfile):
+        env = dict(os.environ, PNOU_AGENT_SIM_PORT=str(self.port), PNOU_SIM_INITFILE=initfile)
+        return subprocess.Popen([SIM, "serve"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def test_skip_in_psplink(self):
+        p = self.start("ms0:/PSP/GAME/PspLink/EBOOT.PBP")
+        out, _ = p.communicate(timeout=10)
+        self.assertEqual(p.returncode, 1, out)  # module_start returned 1: not resident
+        self.assertNotIn("serving", out)
+        self.assertNotIn("session open", self.agentd_log())
+
+    def test_start_in_runner(self):
+        p = self.start("ms0:/PSP/GAME/PNOURUN/EBOOT.PBP")
+        try:
+            self.assertEqual(p.stdout.readline().strip(), "serving")
+        finally:
+            p.kill()
+            p.communicate()
+
+
 class AgentNids(unittest.TestCase):
     """AGT-50: the NIDs in pnou_agent_lib.h are the SHA-1 NIDs that psp-build-exports makes."""
 
