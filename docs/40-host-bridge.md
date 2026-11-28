@@ -68,6 +68,7 @@ Do the procedure that follows at start and after each disconnect:
 | HOST-13 | C1 must send PING each 2 s with no traffic. 3 PINGs with no reply mean link loss.               |
 | HOST-14 | C1 must use seq 0x7F000000 and up for its PINGs. It must not give their replies to C2.          |
 | HOST-15 | C1 must ignore an IN transfer of 0 bytes (UNET-17).                                              |
+| HOST-16 | After a device loss, C1 must wait before it opens the device again: 100 ms, doubled after each loss that comes less than 1 s after the open, up to 2 s. After 2 such losses in sequence, the open and loss lines must go to the debug level. An open that then stays up for 1 s must give one info line with the count of quick losses. |
 
 Implementation notes (`host/src/link_usb.cpp`):
 - libusb runs in a thread of C1. The main loop polls one eventfd. Events go to C2 in order: up,

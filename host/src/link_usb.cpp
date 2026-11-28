@@ -28,6 +28,12 @@ using Clock = std::chrono::steady_clock;
 constexpr int RX_TRANSFERS = 2;                        // DOC-40 4 step 4
 constexpr int RX_SIZE = PNOU_HDR_SIZE + PNOU_MAX_PAYLOAD;
 constexpr auto OPEN_RETRY = std::chrono::milliseconds(500);
+// HOST-16: a device that is lost soon after the open (the PSP during a LoadExec: still listed, but
+// each transfer fails) is opened again only after a delay that doubles up to REOPEN_MAX.
+constexpr auto QUICK_LOSS = std::chrono::seconds(1);
+constexpr auto REOPEN_FIRST = std::chrono::milliseconds(100);
+constexpr auto REOPEN_MAX = std::chrono::seconds(2);
+constexpr int QUIET_AFTER = 2;  // quick losses in sequence before the open/lost lines go to debug
 constexpr auto PING_IDLE = std::chrono::seconds(2);    // HOST-13
 constexpr int PING_LIMIT = 3;
 constexpr uint32_t PING_SEQ_BASE = 0x7F000000;         // The host's own seq space for PING
@@ -83,7 +89,16 @@ public:
 				framer_.setMaxPayload(PNOU_MAX_PAYLOAD);
 				lastRx_ = Clock::now();
 				pingsOut_ = 0;
-				LOGI("link: USB device open (%s)", e.text.c_str());
+				if (e.quiet) {
+					// HOST-16: logged at info level by tick() if it stays open for QUICK_LOSS.
+					LOGD("link: USB device open (%s)", e.text.c_str());
+					quietOpenText_ = e.text;
+					quietOpenAt_ = Clock::now();
+				} else {
+					LOGI("link: USB device open (%s)", e.text.c_str());
+					quietOpenText_.clear();
+				}
+				quietDown_ = e.quiet;
 				if (onUp) onUp();
 				break;
 			case Event::Data: {
@@ -103,7 +118,12 @@ public:
 				if (connected_) {
 					connected_ = false;
 					setCreditWindow(0);
-					LOGI("link: USB device lost: %s", e.text.c_str());
+					quietOpenText_.clear();
+					if (quietDown_) {
+						LOGD("link: USB device lost: %s", e.text.c_str());
+					} else {
+						LOGI("link: USB device lost: %s", e.text.c_str());
+					}
 					if (onDown) onDown();  // HOST-12
 				}
 				break;
@@ -114,6 +134,11 @@ public:
 	int tick() override {
 		if (!connected_) return -1;
 		const auto now = Clock::now();
+		if (!quietOpenText_.empty() && now - quietOpenAt_ >= QUICK_LOSS) {
+			LOGI("link: USB device open (%s)", quietOpenText_.c_str());
+			quietOpenText_.clear();
+			quietDown_ = false;
+		}
 		if (now - lastRx_ >= PING_IDLE && now - lastPing_ >= PING_IDLE) {
 			if (pingsOut_ >= PING_LIMIT) {
 				LOGW("link: %d PINGs with no reply (HOST-13)", PING_LIMIT);
@@ -167,6 +192,7 @@ private:
 		enum Kind { Up, Data, Down } kind;
 		std::vector<uint8_t> data;
 		std::string text;
+		bool quiet = false;  // HOST-16: part of a series of quick losses; log at debug level
 	};
 
 	std::string deviceText() const {
@@ -209,7 +235,9 @@ private:
 					c = takeLocked();
 				}
 			}
+			const bool closed = c.handle != nullptr;
 			c.close();  // Not under m_: libusb_close takes the libusb event lock (lock order).
+			if (closed && !stop_) waitAfterLoss();
 		}
 		// Stop: cancel and drain.
 		{
@@ -230,6 +258,21 @@ private:
 			if (handle_) c = takeLocked();
 		}
 		c.close();
+	}
+
+	// HOST-16: after a loss, wait before the next open. Quick losses double the wait.
+	void waitAfterLoss() {
+		const auto lived = Clock::now() - openedAt_;
+		std::chrono::milliseconds wait = REOPEN_FIRST;
+		if (lived < QUICK_LOSS) {
+			quickLosses_++;
+			for (int i = 1; i < quickLosses_ && wait < REOPEN_MAX; i++) wait *= 2;
+			if (wait > REOPEN_MAX) wait = std::chrono::duration_cast<std::chrono::milliseconds>(REOPEN_MAX);
+		} else {
+			quickLosses_ = 0;
+		}
+		std::unique_lock<std::mutex> lk(m_);
+		cv_.wait_for(lk, wait, [this] { return stop_.load(); });
 	}
 
 	bool matches(libusb_device *d) {
@@ -306,7 +349,9 @@ private:
 		char text[96];
 		snprintf(text, sizeof(text), "bus %d address %d, %s speed, IN 0x%02x max packet %u, OUT 0x%02x", bus, addr,
 			speed == LIBUSB_SPEED_HIGH ? "high" : speed == LIBUSB_SPEED_FULL ? "full" : "other", epIn_, mpsIn, epOut_);
-		post({ Event::Up, {}, text });
+		openedAt_ = Clock::now();
+		const std::string after = quickLosses_ ? ", after " + std::to_string(quickLosses_) + " quick losses" : "";
+		post({ Event::Up, {}, text + after, quickLosses_ >= QUIET_AFTER });
 		return true;
 	}
 
@@ -457,6 +502,11 @@ private:
 	bool resetRequested_ = false;
 	int inflight_ = 0;
 	std::string lastOpenError_;
+	Clock::time_point openedAt_{};
+	int quickLosses_ = 0;         // USB thread: quick losses in sequence (HOST-16)
+	bool quietDown_ = false;      // main thread: the open was quiet, so the loss is too
+	std::string quietOpenText_;   // main thread: a quiet open, not logged at info level yet
+	Clock::time_point quietOpenAt_{};
 
 	// Main thread only.
 	bool connected_ = false;

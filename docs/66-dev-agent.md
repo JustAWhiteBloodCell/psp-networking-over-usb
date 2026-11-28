@@ -281,5 +281,5 @@ Faults found and fixed in this run:
 2. B1n sent a zero-length packet, which the PSP refuses (UNET-17, WIRE-06). Effect: one failed send for each 64-multiple message.
 3. D answered the PINGs of a G session from an earlier D. G then did not send A_HELLO. D now answers with BYE when it has no session.
 4. Open: RISK-17 (the agent did not start once after a LoadExec).
-5. Open: D tries to open the device again in a tight loop while the PSP does a LoadExec (several hundred "IN transfer: error" lines). Add a delay to the USB link reconnect.
+5. Fixed after the run: D opened the device again in a tight loop while the PSP did a LoadExec (several hundred "IN transfer: error" lines). The USB link now waits before each new open (HOST-16). Two resets now give 18 log lines in all.
 
