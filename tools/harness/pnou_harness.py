@@ -20,6 +20,7 @@ Commands:
                              on its own USB device 054c:01cb, psp-nou-host --link usb
   agent-update               put build/psp/pnou_agent.prx on the memory stick through the running agent
                              (pnou_cp.prx, DEV-40), then reset runner: no card swap (DOC-66 phase 4)
+  iso-copy FILE [--name N]   copy a .cso or .iso game to ms0:/ISO/ through the running agent (DEV-40)
 
 CAP is a test module name (cap_tcp) or "all". Use --dry-run to print the pspsh commands only.
 """
@@ -289,19 +290,30 @@ NATIVE_RUN_DIR = "ms0:/PSP/GAME/PNOURUN/"   # the test module, its cfg and its r
 NATIVE_MOD_DIR = "ms0:/seplugins/psp-nou/"  # B-k and B-u (DEV-40)
 
 
-def pnou_cp(psp, src, dst):
-    """One copy with pnou_cp.prx (DEV-40). Returns the byte count."""
+def pnou_cp(psp, src, dst, timeout=15, size=0):
+    """One copy with pnou_cp.prx (DEV-40). Returns the byte count. With size, it shows progress."""
     result = os.path.join(BUILD, "__cp_result.txt")
+    prog = os.path.join(BUILD, "__cp_progress.txt")
     if psp.dry_run:
         print("agent 'ldstart host0:/psp/pnou_cp.prx %s %s'" % (src, dst))
         return 0
-    if os.path.exists(result):
-        os.unlink(result)
+    for f in (result, prog):
+        if os.path.exists(f):
+            os.unlink(f)
     psp.unload("pnou_cp")
     psp.load("host0:/psp/pnou_cp.prx", "%s %s" % (src, dst))
-    deadline = time.time() + 15
+    start = time.time()
+    deadline, shown = start + timeout, 0
     while not os.path.exists(result) and time.time() < deadline:
-        time.sleep(0.1)
+        time.sleep(0.1 if not size else 1)
+        if size and os.path.exists(prog):
+            try:
+                done = int(open(prog).read().strip() or 0)
+            except ValueError:
+                continue
+            if done > shown:
+                shown = done
+                log("%d of %d MiB, %.1f MiB/s" % (done >> 20, size >> 20, done / 1048576 / (time.time() - start)))
     time.sleep(0.1)
     text = open(result).read().strip() if os.path.exists(result) else "no result"
     psp.unload("pnou_cp")
@@ -347,6 +359,47 @@ def run_native_cap(psp, cap, timeout, run_dir):
         raise Fail("%s did not finish in the NATIVE run:\n%s" % (cap, nlog.strip()))
     path = os.path.join(BUILD, "__native_testoutput.txt")
     return open(path, encoding="utf-8", errors="backslashreplace").read() if os.path.exists(path) else ""
+
+
+ISO_DIR = "ms0:/ISO/"  # the PRO ISO loader (DEV-40)
+
+
+def iso_copy(path, name=None, dry_run=False):
+    """Copies a .cso or .iso game to ms0:/ISO/ with pnou_cp.prx. The host0 server serves build/ only,
+    so the file is hard-linked into build/iso/ (no second copy on the disk)."""
+    if not os.path.isfile(path):
+        raise Fail("no file %s" % path)
+    name = name or os.path.basename(path)
+    name = re.sub(r"[^A-Za-z0-9._()\-]+", "_", name)  # no spaces: the start argument splits on them
+    if not name.lower().endswith((".cso", ".iso")):
+        raise Fail("%s: only .cso and .iso files (DEV-40)" % name)
+    if len(name) > 100:
+        raise Fail("name too long, give --name")
+    size = os.path.getsize(path)
+    if size >= 1 << 31:
+        raise Fail("%s is 2 GiB or more: pnou_cp counts in a 32-bit int" % path)
+    stage = os.path.join(BUILD, "iso")
+    os.makedirs(stage, exist_ok=True)
+    link = os.path.join(stage, name)
+    if os.path.lexists(link):
+        os.unlink(link)
+    try:
+        os.link(path, link)
+    except OSError:
+        shutil.copyfile(path, link)  # another file system
+    psp = Psp(dry_run, None, "agent")
+    if not dry_run:
+        ensure_agentd(False)
+    log("copy %s (%d MiB) to %s%s" % (path, size >> 20, ISO_DIR, name))
+    start = time.time()
+    try:
+        n = pnou_cp(psp, "host0:/iso/" + name, ISO_DIR + name, timeout=120 + size // (128 * 1024), size=size)
+    finally:
+        os.unlink(link)
+    if not dry_run:
+        if n != size:
+            raise Fail("copied %d of %d bytes" % (n, size))
+        log("done: %d bytes in %.0f s" % (n, time.time() - start))
 
 
 def agent_update(dry_run=False):
@@ -678,6 +731,10 @@ def main():
     p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("agent-update")
     p.add_argument("--dry-run", action="store_true")
+    p = sub.add_parser("iso-copy")
+    p.add_argument("file")
+    p.add_argument("--name", help="name on the PSP (default: the file name, spaces as _)")
+    p.add_argument("--dry-run", action="store_true")
     for name in ("run", "watch", "gen-expected"):
         p = sub.add_parser(name)
         p.add_argument("caps", nargs="+")
@@ -701,6 +758,8 @@ def main():
             else:
                 Psp(args.dry_run, None, args.via).reset()
             return 0
+        if args.cmd == "iso-copy":
+            return iso_copy(args.file, args.name, args.dry_run)
         if args.cmd == "agent-update":
             agent_update(args.dry_run)
             return 0

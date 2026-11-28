@@ -21,14 +21,33 @@ PSP_HEAP_SIZE_KB(64);
 /* DEV-40, and the runner of the dev agent (DOC-66 7). */
 static const char *const kAllowed[] = {
 	"ms0:/seplugins/psp-nou/", "ms0:/PSP/GAME/PNOUTEST/", "ms0:/PSP/GAME/PNOURUN/", "ms0:/seplugins/psp-nou.ini",
+	"ms0:/seplugins/game.txt",  /* the PRO game plugin list: A (SHIM-02) */
 	"ef0:/seplugins/psp-nou/", "ef0:/PSP/GAME/PNOUTEST/", "ef0:/PSP/GAME/PNOURUN/", "ef0:/seplugins/psp-nou.ini",
+	"ef0:/seplugins/game.txt",
 	"host0:/",  /* results back to the host (the NATIVE run, AGT-60) */
 };
 
 static int lower(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }
 
+/* Games for the CFW ISO loader: only .cso and .iso files, only in <root>/ISO/. */
+static int is_game_image(const char *dst) {
+	static const char *const roots[] = { "ms0:/ISO/", "ef0:/ISO/" };
+	const size_t len = strlen(dst);
+	if (len < 5) return 0;
+	const char *ext = dst + len - 4;
+	if (!((lower(ext[0]) == '.' && lower(ext[1]) == 'c' && lower(ext[2]) == 's' && lower(ext[3]) == 'o') ||
+	      (lower(ext[0]) == '.' && lower(ext[1]) == 'i' && lower(ext[2]) == 's' && lower(ext[3]) == 'o'))) return 0;
+	for (unsigned i = 0; i < 2; i++) {
+		size_t n = 0;
+		while (roots[i][n] && lower((unsigned char)dst[n]) == lower((unsigned char)roots[i][n])) n++;
+		if (!roots[i][n] && !strchr(dst + n, '/')) return 1;
+	}
+	return 0;
+}
+
 static int allowed(const char *dst) {
 	if (strstr(dst, "..")) return 0;
+	if (is_game_image(dst)) return 1;
 	for (unsigned i = 0; i < sizeof(kAllowed) / sizeof(kAllowed[0]); i++) {
 		const char *a = kAllowed[i];
 		size_t n = 0;
@@ -52,7 +71,19 @@ static void fail(const char *what, int code) {
 	result(text);
 }
 
-static char g_buf[16384];
+static char g_buf[65536];
+
+#define PROGRESS "host0:/__cp_progress.txt"
+
+static void progress(int total) {
+	char text[32];
+	snprintf(text, sizeof(text), "%d\n", total);
+	const SceUID fd = sceIoOpen(PROGRESS, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+	if (fd >= 0) {
+		sceIoWrite(fd, text, strlen(text));
+		sceIoClose(fd);
+	}
+}
 
 static void copy(const char *src, const char *dst) {
 	if (!allowed(dst)) return fail("destination not allowed (DEV-40)", 0);
@@ -65,7 +96,7 @@ static void copy(const char *src, const char *dst) {
 		sceIoClose(in);
 		return fail("open destination", out);
 	}
-	int total = 0, n;
+	int total = 0, shown = 0, n;
 	while ((n = sceIoRead(in, g_buf, sizeof(g_buf))) > 0) {
 		const int w = sceIoWrite(out, g_buf, n);
 		if (w != n) {
@@ -74,6 +105,7 @@ static void copy(const char *src, const char *dst) {
 			return fail("write", w);
 		}
 		total += n;
+		if (total - shown >= 16 << 20) progress(shown = total);  /* each 16 MiB: the harness shows it */
 	}
 	sceIoClose(in);
 	sceIoClose(out);
