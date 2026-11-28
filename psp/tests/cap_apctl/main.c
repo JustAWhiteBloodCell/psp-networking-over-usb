@@ -84,5 +84,5 @@ int main(int argc, char *argv[]) {
 	pt_result("state after term = 0x%08x", (unsigned)sceNetApctlGetState(&state));
 	sceNetInetTerm();
 	sceNetTerm();
-	return pt_finish() ? 1 : 0;
+	PT_EXIT(pt_finish() ? 1 : 0);
 }

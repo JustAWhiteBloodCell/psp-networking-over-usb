@@ -147,7 +147,9 @@ of pspautotests. Thus, `gentest.py` and PPSSPPHeadless can also run the modules.
 | `PRINT_RESULT(fmt, ...)`  | Prints a result line for the expected file.                                  |
 | Output                    | `host0:/__testoutput.txt`, then `host0:/__testfinish.txt` (pspautotests method). Also stdout. |
 | Native mode output        | LOG messages through Component B (WIRE-71).                                  |
-| `net_up()`, `net_down()`  | Load the network modules with `sceUtilityLoadNetModule`, connect apctl, and the reverse. |
+| Network modules           | With `utility=1`, `pt_init` loads them with `sceUtilityLoadNetModule`. `pt_finish` unloads them. A test that does not connect (cap_pure) also needs the libraries. |
+| `net_up()`, `net_down()`  | Initialize the network libraries, connect apctl, and the reverse.            |
+| `PT_EXIT(rc)`             | Ends the test main. Do not return from main: on the PSP, that calls `sceKernelExitGame` and PSPLINK stops. |
 
 | ID      | Requirement                                                                                          |
 |---------|------------------------------------------------------------------------------------------------------|

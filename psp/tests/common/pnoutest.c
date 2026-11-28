@@ -45,6 +45,13 @@ void pt_init(const char *module) {
 			}
 		}
 	}
+	if (pt_cfg.utility) {
+		/* Load the network libraries before any call: cap_pure uses them without net_up(). The
+		 * kernel links the imports of this module when the libraries register. With Component A,
+		 * these loads go to usbnet.prx (SHIM-06). */
+		sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
+		sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
+	}
 	char line[96];
 	snprintf(line, sizeof(line), "[MODULE] %s\n", module);
 	emit(line);
@@ -107,15 +114,14 @@ int pt_finish(void) {
 		sceIoWrite(fd, "1", 1);
 		sceIoClose(fd);
 	}
+	if (pt_cfg.utility) {
+		sceUtilityUnloadNetModule(PSP_NET_MODULE_INET);
+		sceUtilityUnloadNetModule(PSP_NET_MODULE_COMMON);
+	}
 	return g_failures;
 }
 
 int net_up(int timeout_ms) {
-	if (pt_cfg.utility) {
-		/* With Component A, these loads go to usbnet.prx (SHIM-06). */
-		sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
-		sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
-	}
 	sceNetInit(0x20000, 0x20, 0x1000, 0x20, 0x1000);
 	sceNetInetInit();
 	sceNetApctlInit(0x1600, 42);
@@ -136,10 +142,6 @@ void net_down(void) {
 	sceNetApctlTerm();
 	sceNetInetTerm();
 	sceNetTerm();
-	if (pt_cfg.utility) {
-		sceUtilityUnloadNetModule(PSP_NET_MODULE_INET);
-		sceUtilityUnloadNetModule(PSP_NET_MODULE_COMMON);
-	}
 }
 
 void pt_peer_addr(void *sockaddr16, int offset) {

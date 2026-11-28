@@ -43,7 +43,7 @@ int main(int argc, char *argv[]) {
 	pt_init("cap_tcp");
 	if (net_up(10000) < 0) {
 		pt_result("net_up failed");
-		return pt_finish();
+		PT_EXIT(pt_finish());
 	}
 
 	TEST("echo", "TEST-22");
@@ -101,5 +101,5 @@ int main(int argc, char *argv[]) {
 	sceNetInetClose(s);
 
 	net_down();
-	return pt_finish() ? 1 : 0;
+	PT_EXIT(pt_finish() ? 1 : 0);
 }

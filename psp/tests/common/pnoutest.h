@@ -8,6 +8,9 @@
 #ifndef PNOUTEST_H
 #define PNOUTEST_H
 
+#ifndef PNOU_SIM
+#include <pspthreadman.h>
+#endif
 #include <psptypes.h>
 
 typedef struct pt_config {
@@ -22,6 +25,17 @@ extern pt_config pt_cfg;
 void pt_init(const char *module);
 /* Writes the result files. Returns the number of failed checks. */
 int pt_finish(void);
+
+/*
+ * Ends the test main. On the PSP, a return from main calls sceKernelExitGame (PSPSDK _exit),
+ * which quits PSPLINK and drops the USB link. So the thread ends itself and the module stays
+ * loaded until the harness unloads it (TEST-13). In the simulation, main returns the code.
+ */
+#ifdef PNOU_SIM
+#define PT_EXIT(rc) return (rc)
+#else
+#define PT_EXIT(rc) do { sceKernelExitDeleteThread(rc); return (rc); } while (0)
+#endif
 
 void pt_test(const char *name, const char *req);
 void pt_result(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

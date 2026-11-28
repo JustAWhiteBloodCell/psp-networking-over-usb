@@ -308,7 +308,7 @@ def run_cap(psp, cap, target, timeout, dry_run):
             raise Fail("%s did not finish in %d s" % (cap, timeout))
         time.sleep(0.2)
     time.sleep(0.1)
-    text = open(out).read() if os.path.exists(out) else ""
+    text = open(out, encoding="utf-8", errors="backslashreplace").read() if os.path.exists(out) else ""
     psp.unload("pnou_test_" + cap[4:])  # TEST-13, DEV-10
     return text
 
@@ -338,6 +338,10 @@ def cmd_run(args, gen_expected=False):
     run_dir = None
     if not args.dry_run:
         run_dir = os.path.join(BUILD, "runs", time.strftime("%Y%m%d-%H%M%S"))  # DEV-31
+        n = 1
+        while os.path.exists(run_dir):  # 2 runs in the same second
+            n += 1
+            run_dir = os.path.join(BUILD, "runs", time.strftime("%Y%m%d-%H%M%S") + "-%d" % n)
         os.makedirs(run_dir)
     ensure_usbhostfs(args.dry_run)
     peer_ip = lan_ip()

@@ -1,6 +1,9 @@
 /*
  * CAP-17: pure local functions (UNET-30, DEC-08). No network needed: this module runs on all
  * three targets (DOC-60 section 3). Cases from PPSSPP's InetParseAton and pspautotests net/inet/addr.
+ *
+ * The firmware pton and ntop fail with errno 0x80410101 before sceNetInetInit (psp-wlan,
+ * 2026-11-27). So the module initializes the libraries, but does not connect.
  */
 #include <pspkernel.h>
 #include <pspnet.h>
@@ -21,6 +24,8 @@ static void aton(const char *s) {
 
 int main(int argc, char *argv[]) {
 	pt_init("cap_pure");
+	sceNetInit(0x20000, 0x20, 0x1000, 0x20, 0x1000);
+	sceNetInetInit();
 
 	TEST("aton_forms", "UNET-30");
 	aton("1.2.3.4");
@@ -65,5 +70,7 @@ int main(int argc, char *argv[]) {
 	sceNetEtherStrton(macs, back);
 	CHECK(memcmp(mac, back, 6) == 0);
 
-	return pt_finish() ? 1 : 0;
+	sceNetInetTerm();
+	sceNetTerm();
+	PT_EXIT(pt_finish() ? 1 : 0);
 }
