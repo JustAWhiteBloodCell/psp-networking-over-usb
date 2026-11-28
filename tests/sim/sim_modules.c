@@ -2,7 +2,8 @@
  * Fake modules for the dev agent simulation (DOC-66 section 6). sceKernelLoadModule reads the file
  * with sceIoOpen, so a host0: path goes through the agent driver, as on the PSP. The file is text:
  *   name=<module name>   status=<module_start result>   startret=<sceKernelStartModule result>
- *   stopstatus=<module_stop result>
+ *   stopstatus=<module_stop result>   touch=<PSP path>: module_start writes this file (a test module
+ *   that writes its finish file, AGT-60)
  * Start and stop print "sim: module_start <name> args=<a|b|c>" and "sim: module_stop <name>".
  */
 #include <stdio.h>
@@ -22,6 +23,7 @@ typedef struct mod {
 	int used, started;
 	SceModule m;
 	int status, startret, stopstatus;
+	char touch[128];
 } mod;
 
 static mod g_mods[MAX_MODS] = {
@@ -60,6 +62,8 @@ SceUID sceKernelLoadModule(const char *path, int flags, SceKernelLMOption *optio
 		m->status = field(text, "status=", 0);
 		m->startret = field(text, "startret=", 0);
 		m->stopstatus = field(text, "stopstatus=", 0);
+		const char *touch = strstr(text, "touch=");
+		if (touch) sscanf(touch + 6, "%127[^\n]", m->touch);
 		return m->m.modid;
 	}
 	return (int)0x80020190;  /* no memory */
@@ -77,6 +81,13 @@ int sceKernelStartModule(SceUID uid, SceSize argsize, void *argp, int *status, S
 	args[n] = 0;
 	printf("sim: module_start %s args=%s\n", m->m.modname, args);
 	fflush(stdout);
+	if (m->touch[0]) {
+		const SceUID fd = sceIoOpen(m->touch, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0644);
+		if (fd >= 0) {
+			sceIoWrite(fd, "1", 1);
+			sceIoClose(fd);
+		}
+	}
 	if (status) *status = m->status;
 	if (m->startret < 0) return m->startret;
 	m->started = 1;

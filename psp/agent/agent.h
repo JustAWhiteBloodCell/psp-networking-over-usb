@@ -29,6 +29,9 @@ void agent_log(const char *text);
 int agent_send(u8 type, u32 seq, const void *p1, u32 l1, const void *p2, u32 l2);
 /* Ends the session (the waiting call gets PNOU_A_EIO). */
 void agent_session_down(void);
+/* AGT-60: close the USB link for a NATIVE run, and open it again (main.c). */
+int agent_link_release(void);
+int agent_link_resume(void);
 
 /* cmd.c: the host commands (sections 6 and 7) in the work thread. */
 int agent_cmd_init(SceSize args, const void *argp);

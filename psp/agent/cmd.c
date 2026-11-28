@@ -20,7 +20,7 @@
 #include "agent.h"
 #include "ctl.h"
 
-#define CMD_MAX     1024          /* the largest command payload */
+#define CMD_MAX     1536          /* the largest command payload (A_NATIVE: 1032) */
 #define LIST_MAX    256
 
 static SceUID g_thread = -1;
@@ -218,6 +218,120 @@ static void do_update(void) {
 	reply_ret(r);
 }
 
+/* ---- AGT-60: one NATIVE run ------------------------------------------------------------------ */
+
+static char g_nativeLog[1024];
+static int g_nativeLogLen;
+
+static void nlog(const char *fmt, int a, int b, int c, const char *text) {
+	if (g_nativeLogLen >= (int)sizeof(g_nativeLog) - 1) return;
+	char line[200];
+	snprintf(line, sizeof(line), fmt, text, a, b, c);
+	const int n = (int)strlen(line);
+	const int room = (int)sizeof(g_nativeLog) - 1 - g_nativeLogLen;
+	memcpy(g_nativeLog + g_nativeLogLen, line, n < room ? n : room);
+	g_nativeLogLen += n < room ? n : room;
+	g_nativeLog[g_nativeLogLen] = 0;
+}
+
+/* "path arg1 arg2" to "path NUL arg1 NUL arg2 NUL", as PSPLINK (AGT-34). Returns the length. */
+static int start_args(const pnou_native_mod *m, char *out, int max) {
+	int n = 0;
+	const int pl = (int)strnlen(m->path, sizeof(m->path));
+	if (pl + 1 > max) return 0;
+	memcpy(out, m->path, pl);
+	out[pl] = 0;
+	n = pl + 1;
+	const char *a = m->args;
+	const char *end = m->args + strnlen(m->args, sizeof(m->args));
+	while (a < end) {
+		while (a < end && *a == ' ') a++;
+		const char *w = a;
+		while (a < end && *a != ' ') a++;
+		if (a > w && n + (a - w) + 1 <= max) {
+			memcpy(out + n, w, a - w);
+			n += (int)(a - w);
+			out[n++] = 0;
+		}
+	}
+	return n;
+}
+
+static void do_native(void) {
+	static pnou_native_req q;
+	if (g_hdr.length < sizeof(q)) return reply_ret(PNOU_SCE_ERRNO(PNOU_EINVAL));
+	memcpy(&q, g_cmd, sizeof(q));
+	q.finish[sizeof(q.finish) - 1] = 0;
+	if (q.count == 0 || q.count > PNOU_NATIVE_MODS || !q.finish[0]) return reply_ret(PNOU_SCE_ERRNO(PNOU_EINVAL));
+	for (u32 i = 0; i < q.count; i++) {
+		q.mods[i].path[sizeof(q.mods[i].path) - 1] = 0;
+		q.mods[i].args[sizeof(q.mods[i].args) - 1] = 0;
+	}
+	/* The result text goes next to the finish file. */
+	char logPath[PNOU_NATIVE_PATH_MAX + 16];
+	strcpy(logPath, q.finish);
+	char *slash = strrchr(logPath, '/');
+	if (!slash) return reply_ret(PNOU_SCE_ERRNO(PNOU_EINVAL));
+	strcpy(slash + 1, "__native.txt");
+	sceIoRemove(q.finish);
+	sceIoRemove(logPath);
+
+	/* WIRE-93 order: reply, BYE, then the link goes. */
+	reply_ret(0);
+	const u32 reason = PNOU_BYE_CTL;
+	agent_send(PNOU_BYE, 0, &reason, sizeof(reason), NULL, 0);
+	sceKernelDelayThread(100000);
+	agent_session_down();
+	agent_link_release();
+
+	g_nativeLogLen = 0;
+	g_nativeLog[0] = 0;
+	SceUID uids[PNOU_NATIVE_MODS];
+	u32 started = 0;
+	static char args[PNOU_NATIVE_PATH_MAX + PNOU_NATIVE_ARGS_MAX + 8];
+	for (u32 i = 0; i < q.count; i++) {
+		const SceUID uid = sceKernelLoadModule(q.mods[i].path, 0, NULL);
+		if (uid < 0) {
+			nlog("load %s failed 0x%08X\n", uid, 0, 0, q.mods[i].path);
+			break;
+		}
+		const int al = start_args(&q.mods[i], args, sizeof(args));
+		int status = 0;
+		const int r = sceKernelStartModule(uid, al, args, &status, NULL);
+		nlog("start %s uid 0x%08X ret 0x%08X status 0x%08X\n", uid, r, status, q.mods[i].path);
+		if (r < 0) {
+			sceKernelUnloadModule(uid);
+			break;
+		}
+		uids[started++] = uid;
+	}
+	/* Wait for the finish file (TEST-14), or the time limit. */
+	int finished = 0;
+	if (started == q.count) {
+		for (u32 t = 0; t < q.timeout_ms; t += 200) {
+			SceIoStat st;
+			memset(&st, 0, sizeof(st));
+			if (sceIoGetstat(q.finish, &st) >= 0) {
+				finished = 1;
+				break;
+			}
+			sceKernelDelayThread(200000);
+		}
+		sceKernelDelayThread(300000);  /* the test closes its files */
+	}
+	nlog("%s finished %d\n", finished, 0, 0, "run");
+	/* DEV-10: stop and unload from the top. */
+	while (started > 0) {
+		const SceUID uid = uids[--started];
+		int status = 0;
+		const int s = sceKernelStopModule(uid, 0, NULL, &status, NULL);
+		const int u = s >= 0 ? sceKernelUnloadModule(uid) : s;
+		nlog("%sstop uid 0x%08X ret 0x%08X unload 0x%08X\n", uid, s, u, "");
+	}
+	write_all(logPath, g_nativeLog, g_nativeLogLen);
+	agent_link_resume();  /* the alive thread sends A_HELLO */
+}
+
 int agent_cmd_diag(char *out, int max) {
 	return snprintf(out, max, "work busy=%d command=0x%02x seq=%u runner=%s\n", g_busy, g_busy ? g_hdr.type : 0,
 		(unsigned)(g_busy ? g_hdr.seq : 0), g_runner);
@@ -234,6 +348,7 @@ static int work_thread(SceSize args, void *argp) {
 		case PNOU_MOD_LIST: do_list(); break;
 		case PNOU_A_RESET: do_reset(); break;
 		case PNOU_A_UPDATE: do_update(); break;
+		case PNOU_A_NATIVE: do_native(); break;
 		default: {
 			const int32_t r = PNOU_A_ENOTSUP;
 			reply(&r, sizeof(r));

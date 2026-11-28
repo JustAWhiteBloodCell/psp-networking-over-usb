@@ -44,7 +44,7 @@ std::vector<uint8_t> bytes_of(const T &v) {
 
 const char *const kHelp =
 	"ERROR: commands: ldstart <path> [args], modstun <uid|@name>, modlist, "
-	"reset [runner|exit-vsh|cold-reset|loadexec <path>], status, diag, agent-update";
+	"reset [runner|exit-vsh|cold-reset|loadexec <path>], status, diag, agent-update, native <ms> <finish> <path> [args] | ...";
 
 }  // namespace
 
@@ -161,7 +161,7 @@ void AgentCommands::run(uint64_t client, const std::string &line) {
 		return finish(client, std::string(text) + (channels_ ? channels_->describe() : ""));
 	}
 	if (!server_->sessionUp() && (cmd == "ldstart" || cmd == "modstun" || cmd == "modlist" || cmd == "reset" ||
-		cmd == "diag" || cmd == "agent-update")) {
+		cmd == "diag" || cmd == "agent-update" || cmd == "native")) {
 		return finish(client, "ERROR: no session");
 	}
 	if (cmd == "ldstart") {
@@ -279,6 +279,39 @@ void AgentCommands::run(uint64_t client, const std::string &line) {
 			int32_t ret = 0;
 			if (!m || !m->read(0, &ret)) return finish(client, "ERROR: diag timed out (no reply): the agent rx thread or the link is stuck");
 			finish(client, std::string(m->payload.begin() + sizeof(ret), m->payload.end()));
+		});
+		return;
+	}
+	if (cmd == "native") {
+		// AGT-60: native <timeout ms> <finish file> <path> [args] | <path> [args] | ...
+		pnou_native_req q{};
+		if (w.size() < 4) return finish(client, "ERROR: native <timeout ms> <finish file> <path> [args] | <path> [args] ...");
+		q.timeout_ms = (uint32_t)strtoul(w[1].c_str(), nullptr, 10);
+		if (w[2].size() >= sizeof(q.finish)) return finish(client, "ERROR: native: finish path too long");
+		memcpy(q.finish, w[2].data(), w[2].size());
+		std::vector<std::vector<std::string>> mods(1);
+		for (size_t i = 3; i < w.size(); i++) {
+			if (w[i] == "|") {
+				mods.emplace_back();
+			} else {
+				mods.back().push_back(w[i]);
+			}
+		}
+		if (mods.size() > PNOU_NATIVE_MODS) return finish(client, "ERROR: native: at most 4 modules");
+		for (const auto &m : mods) {
+			if (m.empty()) return finish(client, "ERROR: native: an empty module entry");
+			pnou_native_mod &e = q.mods[q.count++];
+			if (m[0].size() >= sizeof(e.path)) return finish(client, "ERROR: native: path too long: " + m[0]);
+			memcpy(e.path, m[0].data(), m[0].size());
+			std::string args;
+			for (size_t i = 1; i < m.size(); i++) args += (i > 1 ? " " : "") + m[i];
+			if (args.size() >= sizeof(e.args)) return finish(client, "ERROR: native: arguments too long");
+			memcpy(e.args, args.data(), args.size());
+		}
+		server_->request(PNOU_A_NATIVE, bytes_of(q), kTimeoutMs, [this, client](const Message *m) {
+			int32_t ret = 0;
+			if (!m || !m->read(0, &ret)) return finish(client, "ERROR: native timed out (no reply)");
+			finish(client, ret == 0 ? std::string("OK the agent gives USB to the run, then comes back") : "ERROR: native: " + hex(ret));
 		});
 		return;
 	}

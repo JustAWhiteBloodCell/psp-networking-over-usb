@@ -16,6 +16,8 @@ Commands:
   reset --ctl [OP]           restart through the bridge control port (NATIVE mode, DEV-44).
                              OP: loadexec (default; --path, default PSPLINK_EBOOT), exit-vsh, cold-reset
   gen-expected CAP...        run on the psp-wlan target and write tests/expected/<cap>.expected
+  run CAP... --native        the NATIVE loop through the agent (DOC-66 AGT-60): B-k with link=native
+                             on its own USB device 054c:01cb, psp-nou-host --link usb
   agent-update               put build/psp/pnou_agent.prx on the memory stick through the running agent
                              (pnou_cp.prx, DEV-40), then reset runner: no card swap (DOC-66 phase 4)
 
@@ -281,6 +283,70 @@ def ensure_agentd(dry_run, run_dir=None):
         psp.agent_reset()
 
 
+NATIVE_RUN_DIR = "ms0:/PSP/GAME/PNOURUN/"   # the test module, its cfg and its results (AGT-60)
+NATIVE_MOD_DIR = "ms0:/seplugins/psp-nou/"  # B-k and B-u (DEV-40)
+
+
+def pnou_cp(psp, src, dst):
+    """One copy with pnou_cp.prx (DEV-40). Returns the byte count."""
+    result = os.path.join(BUILD, "__cp_result.txt")
+    if psp.dry_run:
+        print("agent 'ldstart host0:/psp/pnou_cp.prx %s %s'" % (src, dst))
+        return 0
+    if os.path.exists(result):
+        os.unlink(result)
+    psp.unload("pnou_cp")
+    psp.load("host0:/psp/pnou_cp.prx", "%s %s" % (src, dst))
+    deadline = time.time() + 15
+    while not os.path.exists(result) and time.time() < deadline:
+        time.sleep(0.1)
+    time.sleep(0.1)
+    text = open(result).read().strip() if os.path.exists(result) else "no result"
+    psp.unload("pnou_cp")
+    if not text.startswith("ok "):
+        raise Fail("pnou_cp %s -> %s: %s" % (src, dst, text))
+    return int(text.split()[1])
+
+
+def run_native_cap(psp, cap, timeout, run_dir):
+    """AGT-60: copy B-k, B-u, the test module and its cfg to the storage, then the agent gives USB to
+    the run. B-k (link=native) connects to psp-nou-host --link usb. Returns the test output."""
+    for src, dst in (("host0:/psp/usbnet_link.prx", NATIVE_MOD_DIR + "usbnet_link.prx"),
+                     ("host0:/psp/usbnet.prx", NATIVE_MOD_DIR + "usbnet.prx"),
+                     ("host0:/tests/%s.prx" % cap, NATIVE_RUN_DIR + cap + ".prx"),
+                     ("host0:/pnou_test.cfg", NATIVE_RUN_DIR + "pnou_test.cfg")):
+        pnou_cp(psp, src, dst)
+    line = "native %d %s__testfinish.txt %susbnet_link.prx link=native | %susbnet.prx | %s%s.prx" % (
+        timeout * 1000, NATIVE_RUN_DIR, NATIVE_MOD_DIR, NATIVE_MOD_DIR, NATIVE_RUN_DIR, cap)
+    out = psp.sh(line)
+    if psp.dry_run:
+        return ""
+    if not out.startswith("OK"):
+        raise Fail("native: %s" % out.strip())
+    log("%s: NATIVE run, the agent is away (up to %d s)" % (cap, timeout))
+    deadline = time.time() + 5
+    while time.time() < deadline and psp.agent_status().get("session") == "1":
+        time.sleep(0.2)
+    psp.wait_agent(timeout=timeout + 30, game=True)
+    for name in ("__native.txt", "__testoutput.txt"):
+        local = os.path.join(BUILD, "__native_" + name.strip("_"))
+        if os.path.exists(local):
+            os.unlink(local)
+        try:
+            pnou_cp(psp, NATIVE_RUN_DIR + name, "host0:/" + os.path.basename(local))
+        except Fail as e:
+            if name == "__native.txt":
+                raise
+            log("no test output: %s" % e)
+    nlog = open(os.path.join(BUILD, "__native_native.txt")).read()
+    if run_dir:
+        open(os.path.join(run_dir, cap + ".native.txt"), "w").write(nlog)
+    if "run finished 1" not in nlog:
+        raise Fail("%s did not finish in the NATIVE run:\n%s" % (cap, nlog.strip()))
+    path = os.path.join(BUILD, "__native_testoutput.txt")
+    return open(path, encoding="utf-8", errors="backslashreplace").read() if os.path.exists(path) else ""
+
+
 def agent_update(dry_run=False):
     """Copies the staged agent over its own file on the card with pnou_cp.prx, then starts it."""
     src = os.path.join(BUILD, "psp", "pnou_agent.prx")
@@ -388,14 +454,15 @@ def compare(cap, output):
 class Host:
     """psp-nou-host and pnou-peer for one run (DEV-31 logs)."""
 
-    def __init__(self, run_dir, peer_ip, target, dry_run, via="psplink"):
+    def __init__(self, run_dir, peer_ip, target, dry_run, via="psplink", native=False):
         self.procs = []
-        # Channel 5 of usbhostfs_pc (DEV-05), or of pnou-agentd (DEV-51, AGT-51).
+        # Channel 5 of usbhostfs_pc (DEV-05), or of pnou-agentd (DEV-51, AGT-51), or NATIVE USB.
         chan_port = (AGENT_PORT if via == "agent" else BASE_PORT) + CHANNEL
+        link = "usb" if native else "tcp:127.0.0.1:%d" % chan_port
         if dry_run:
             print("%s --bind %s --base %d" % (PEER, peer_ip, PEER_BASE))
             if target == "psp-nou":
-                print("%s --link tcp:127.0.0.1:%d --log debug --ctl-port %d" % (HOST_BIN, chan_port, CTL_PORT))
+                print("%s --link %s --log debug --ctl-port %d" % (HOST_BIN, link, CTL_PORT))
             return
         peer_log = open(os.path.join(run_dir, "peer.log"), "w")
         p = subprocess.Popen([sys.executable, PEER, "--bind", peer_ip, "--base", str(PEER_BASE)],
@@ -405,7 +472,7 @@ class Host:
         self.procs.append(p)
         if target == "psp-nou":
             host_log = open(os.path.join(run_dir, "host.log"), "w")
-            self.procs.append(subprocess.Popen([HOST_BIN, "--link", "tcp:127.0.0.1:%d" % chan_port, "--log", "debug", "--ctl-port", str(CTL_PORT)],
+            self.procs.append(subprocess.Popen([HOST_BIN, "--link", link, "--log", "debug", "--ctl-port", str(CTL_PORT)],
                                                stdout=host_log, stderr=host_log))
 
     def stop(self):
@@ -473,10 +540,23 @@ def cmd_run(args, gen_expected=False):
     if not args.dry_run:
         write_config(target, peer_ip, args.shim)
     psp = Psp(args.dry_run, run_dir, args.via)
-    host = Host(run_dir, peer_ip, target, args.dry_run, args.via)
+    native = getattr(args, "native", False)
+    if native and (args.via != "agent" or target != "psp-nou"):
+        raise Fail("--native needs --via agent and --target psp-nou (AGT-60)")
+    host = Host(run_dir, peer_ip, target, args.dry_run, args.via, native)
     results = {}
     resets = 0
     try:
+        if native:
+            for cap in caps:
+                t0 = time.time()
+                text = run_native_cap(psp, cap, args.timeout, run_dir)
+                if args.dry_run:
+                    continue
+                if run_dir:
+                    open(os.path.join(run_dir, cap + ".txt"), "w").write(text)
+                results[cap] = (compare(cap, text), time.time() - t0)
+            return report(results, args, run_dir)
         load_stack(psp, target, args.shim)
         if target == "psp-nou" and not args.dry_run:
             time.sleep(1.5)  # HELLO (DEV-07)
@@ -597,6 +677,7 @@ def main():
         p.add_argument("--shim", action="store_true", help="load Component A; the network loads through sceUtilityLoadNetModule")
         p.add_argument("--dry-run", action="store_true", help="print the commands; do not run them")
         p.add_argument("--via", choices=["psplink", "agent"], default="psplink", help=via_help)  # DEV-50
+        p.add_argument("--native", action="store_true", help="the NATIVE loop through the agent (AGT-60)")
     args = ap.parse_args()
     try:
         if args.cmd == "up":

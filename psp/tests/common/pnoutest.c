@@ -18,6 +18,16 @@ static int g_outLen;
 static int g_failures;
 static int g_checks;
 static const char *g_test = "";
+/* TEST-11: the folder of pnou_test.cfg, and of the result files. In a NATIVE run (AGT-60) there is
+ * no host0:, and the harness puts the files in the runner folder. */
+static const char *const kDirs[] = { "host0:/", "ms0:/PSP/GAME/PNOURUN/" };
+static const char *g_dir = "host0:/";
+
+static SceUID open_in_dir(const char *dir, const char *name, int flags) {
+	char path[96];
+	snprintf(path, sizeof(path), "%s%s", dir, name);
+	return sceIoOpen(path, flags, 0777);
+}
 
 static void emit(const char *s) {
 	const int n = (int)strlen(s);
@@ -29,7 +39,11 @@ static void emit(const char *s) {
 }
 
 void pt_init(const char *module) {
-	SceUID fd = sceIoOpen("host0:/pnou_test.cfg", PSP_O_RDONLY, 0);
+	SceUID fd = -1;
+	for (unsigned i = 0; i < sizeof(kDirs) / sizeof(kDirs[0]) && fd < 0; i++) {
+		fd = open_in_dir(kDirs[i], "pnou_test.cfg", PSP_O_RDONLY);
+		if (fd >= 0) g_dir = kDirs[i];
+	}
 	if (fd >= 0) {
 		char buf[512];
 		const int n = sceIoRead(fd, buf, sizeof(buf) - 1);
@@ -104,12 +118,12 @@ int pt_finish(void) {
 	char line[96];
 	snprintf(line, sizeof(line), "[DONE] %d checks, %d failed\n", g_checks, g_failures);
 	emit(line);
-	SceUID fd = sceIoOpen("host0:/__testoutput.txt", PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+	SceUID fd = open_in_dir(g_dir, "__testoutput.txt", PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC);
 	if (fd >= 0) {
 		sceIoWrite(fd, g_out, g_outLen);
 		sceIoClose(fd);
 	}
-	fd = sceIoOpen("host0:/__testfinish.txt", PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+	fd = open_in_dir(g_dir, "__testfinish.txt", PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC);
 	if (fd >= 0) {
 		sceIoWrite(fd, "1", 1);
 		sceIoClose(fd);

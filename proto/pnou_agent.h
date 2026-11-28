@@ -44,6 +44,7 @@ enum pnou_agent_type {
 	PNOU_EXC         = 0x5C,
 	PNOU_A_UPDATE    = 0x5D,   /* dev: copy host0:/psp/pnou_agent.prx over the own file (AGT-08) */
 	PNOU_A_DIAG      = 0x5E,   /* dev: state text, answered by the rx thread (AGT-09) */
+	PNOU_A_NATIVE    = 0x5F,   /* dev: give USB to B-k NATIVE mode for one test run (AGT-60) */
 };
 
 /* PSP error codes (DOC-66 section 4). I/O errors are 0x80010000 | PSP errno. */
@@ -166,6 +167,24 @@ typedef struct pnou_mod_stun {
 	char     name[PNOU_AGENT_NAME_MAX];
 } pnou_mod_stun;
 
+/* A_NATIVE (AGT-60): G closes its USB, loads and starts the modules from the storage in order, waits
+ * for the finish file or the time limit, stops and unloads them in the reverse order, then opens its
+ * USB again. It writes a result text next to the finish file: "__native.txt". */
+#define PNOU_NATIVE_MODS     4
+#define PNOU_NATIVE_PATH_MAX 128
+#define PNOU_NATIVE_ARGS_MAX 96
+typedef struct pnou_native_mod {
+	char path[PNOU_NATIVE_PATH_MAX];
+	char args[PNOU_NATIVE_ARGS_MAX];  /* space-separated, as ldstart */
+} pnou_native_mod;
+
+typedef struct pnou_native_req {
+	uint32_t timeout_ms;
+	uint32_t count;
+	char     finish[PNOU_NATIVE_PATH_MAX];
+	pnou_native_mod mods[PNOU_NATIVE_MODS];
+} pnou_native_req;
+
 /* MOD_LDSTART and MOD_STUN reply. */
 typedef struct pnou_mod_reply {
 	int32_t  ret;           /* LDSTART: the UID or the load error. STUN: the unload result. */
@@ -188,5 +207,6 @@ PNOU_STATIC_ASSERT(sizeof(pnou_io_stat_reply) == 96, "pnou_io_stat_reply");
 PNOU_STATIC_ASSERT(sizeof(pnou_mod_ldstart) == 264, "pnou_mod_ldstart");
 PNOU_STATIC_ASSERT(sizeof(pnou_mod_entry) == 36, "pnou_mod_entry");
 PNOU_STATIC_ASSERT(sizeof(pnou_mod_reply) == 16, "pnou_mod_reply");
+PNOU_STATIC_ASSERT(sizeof(pnou_native_req) == 8 + 128 + 4 * 224, "pnou_native_req");
 
 #endif

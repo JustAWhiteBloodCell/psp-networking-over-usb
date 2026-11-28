@@ -290,7 +290,8 @@ SceUID sceIoOpen(const char *file, int flags, int mode) {
 	if (flags & PSP_O_WRONLY) f = O_WRONLY;
 	if (flags & PSP_O_CREAT) f |= O_CREAT;
 	if (flags & PSP_O_TRUNC) f |= O_TRUNC;
-	return open(path, f, 0644);
+	const int fd = open(path, f, 0644);
+	return fd < 0 ? (int)(0x80010000u | (unsigned)errno) : fd;  /* as the PSP: 0x8001xxxx */
 }
 
 int sceIoRead(SceUID fd, void *data, SceSize size) {

@@ -4,6 +4,7 @@ pnou-agentd (D) on a TCP link. No PSP needed.
 The C side checks the host0: driver through the normal sceIo* calls (AGT-11 to AGT-24).
 """
 import os
+import re
 import socket
 import sys
 import subprocess
@@ -304,6 +305,64 @@ class AgentCommands(AgentBase):
         self.assertTrue(self.cmd("agent-update").startswith("ERROR: agent-update: 0x80010016"))  # EINVAL
         with open(self_path, "rb") as f:
             self.assertEqual(f.read(), new)  # unchanged
+
+    def native_files(self):
+        run = os.path.join(self.ms0, "PSP", "GAME", "PNOURUN")
+        os.makedirs(run, exist_ok=True)
+        with open(os.path.join(self.ms0, "seplugins", "psp-nou", "fakelink.prx"), "w") as f:
+            f.write("name=usbnet_link\nstatus=0\n")
+        with open(os.path.join(run, "faketest.prx"), "w") as f:
+            f.write("name=pnou_test_fake\nstatus=0\ntouch=ms0:/PSP/GAME/PNOURUN/__testfinish.txt\n")
+        with open(os.path.join(run, "nofinish.prx"), "w") as f:
+            f.write("name=pnou_test_slow\nstatus=0\n")
+        return run
+
+    def native_line(self, test, timeout_ms=5000):
+        return ("native %d ms0:/PSP/GAME/PNOURUN/__testfinish.txt ms0:/seplugins/psp-nou/fakelink.prx link=native | "
+                "ms0:/PSP/GAME/PNOURUN/%s.prx" % (timeout_ms, test))
+
+    def wait_session(self, want, seconds=10):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if ("session=1" in self.cmd("status")) == want:
+                return True
+            time.sleep(0.05)
+        return False
+
+    def test_native(self):
+        """AGT-60: G gives up its link, runs the modules from ms0:, then comes back."""
+        self.serve()
+        run = self.native_files()
+        self.assertEqual(self.cmd(self.native_line("faketest")), "OK the agent gives USB to the run, then comes back\n")
+        self.assertTrue(self.wait_session(False), "the session did not end")
+        self.assertTrue(self.wait_session(True), "the agent did not come back\n" + self.agentd_log())
+        with open(os.path.join(run, "__native.txt")) as f:
+            log = f.read()
+        self.assertRegex(log, r"start ms0:/seplugins/psp-nou/fakelink.prx uid 0x[0-9A-F]{8} ret 0x[0-9A-F]{8} status 0x00000000")
+        self.assertIn("run finished 1", log)
+        self.assertEqual(len(re.findall(r"^stop uid", log, re.M)), 2, log)
+        self.assertNotIn("pnou_test_fake", self.cmd("modlist"))  # DEV-10: all unloaded
+        self.p.kill()
+        _, out = self.sim_exit()
+        self.assertIn("sim: module_start usbnet_link args=ms0:/seplugins/psp-nou/fakelink.prx|link=native", out)
+        self.assertLess(out.index("module_stop pnou_test_fake"), out.index("module_stop usbnet_link"))  # reverse order
+
+    def test_native_timeout_and_errors(self):
+        self.serve()
+        run = self.native_files()
+        self.assertTrue(self.cmd(self.native_line("nofinish", 600)).startswith("OK"))
+        self.assertTrue(self.wait_session(False))
+        self.assertTrue(self.wait_session(True))
+        with open(os.path.join(run, "__native.txt")) as f:
+            self.assertIn("run finished 0", f.read())
+        self.assertTrue(self.cmd(self.native_line("missing")).startswith("OK"))
+        self.assertTrue(self.wait_session(False))
+        self.assertTrue(self.wait_session(True))
+        with open(os.path.join(run, "__native.txt")) as f:
+            log = f.read()
+        self.assertRegex(log, r"load ms0:/PSP/GAME/PNOURUN/missing.prx failed 0x8001")
+        self.assertEqual(len(re.findall(r"^stop uid", log, re.M)), 1, log)  # the first module only
+        self.assertTrue(self.cmd("native 100 x").startswith("ERROR: native <timeout"))
 
     def test_reset_exit_vsh(self):
         self.serve()

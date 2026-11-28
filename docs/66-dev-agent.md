@@ -176,6 +176,7 @@ the harness can use the agent or PSPLINK with the same checks.
 | `modstun <uid or @name>`     | `Module Stop/Unload 0x00000000/0x0494841D Status 0x00000000`   |
 | `modlist`                    | One line for each module: UID and name.                        |
 | `reset [runner\|exit-vsh\|cold-reset\|loadexec <path>]` | `OK`, or `ERROR: <reason>`              |
+| `native <ms> <finish> <path> [args] \| <path> [args] ...` | `OK` after the run, then the result text (`__native.txt`). G gives USB to B-k for one run (AGT-60). |
 | `status`                     | `session=1 firmware=06060010 mode=game reset=runner,loadexec,exit-vsh,cold-reset handles=0` |
 
 A failed command gives one line that starts with `ERROR:`. Examples: `ERROR: no session`,
@@ -188,6 +189,7 @@ A failed command gives one line that starts with `ERROR:`. Examples: `ERROR: no 
 | DEV-50 | The harness must accept `--via psplink` (default) and `--via agent`. With `agent`, it must start D, not usbhostfs_pc, and use `tools/pnou_agent.py`, not pspsh. |
 | DEV-51 | B-k must accept `link=agent`. Then it must use channel 5 of G (AGT-50). The rules of PSPLINK mode apply (DEV-06, DEV-07, DEV-09). |
 | DEV-52 | In agent mode, `pnou-harness reset` must send `reset runner` and wait for a new A_HELLO.          |
+| AGT-60 | On A_NATIVE, G must reply, send BYE and close its USB. Then it must load and start up to 4 modules in order, wait for the finish file or the time limit, stop and unload them in the reverse order, write `__native.txt` next to the finish file, and open its USB again. `pnou-harness run --via agent --native` uses it. |
 
 ## 10. Phases
 

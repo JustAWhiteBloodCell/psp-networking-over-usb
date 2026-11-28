@@ -22,6 +22,7 @@ PSP_HEAP_SIZE_KB(64);
 static const char *const kAllowed[] = {
 	"ms0:/seplugins/psp-nou/", "ms0:/PSP/GAME/PNOUTEST/", "ms0:/PSP/GAME/PNOURUN/", "ms0:/seplugins/psp-nou.ini",
 	"ef0:/seplugins/psp-nou/", "ef0:/PSP/GAME/PNOUTEST/", "ef0:/PSP/GAME/PNOURUN/", "ef0:/seplugins/psp-nou.ini",
+	"host0:/",  /* results back to the host (the NATIVE run, AGT-60) */
 };
 
 static int lower(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }

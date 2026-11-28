@@ -131,6 +131,9 @@ const char *pnou_type_name(uint8_t type) {
 	case PNOU_MOD_LIST: return "MOD_LIST";
 	case PNOU_A_RESET: return "A_RESET";
 	case PNOU_EXC: return "EXC";
+	case PNOU_A_UPDATE: return "A_UPDATE";
+	case PNOU_A_DIAG: return "A_DIAG";
+	case PNOU_A_NATIVE: return "A_NATIVE";
 	default: return "?";
 	}
 }

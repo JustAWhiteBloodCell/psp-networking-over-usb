@@ -38,6 +38,8 @@ extern const pnou_backend AGENT_LINK;
 static const pnou_backend *g_be = &AGENT_LINK;
 static volatile int g_running;
 static volatile int g_sessionUp;
+static volatile int g_paused;       /* AGT-60: the USB link is closed for a NATIVE run */
+static volatile int g_rxPausedAck;  /* the rx thread does not use the link now */
 static SceUID g_rxThread = -1, g_aliveThread = -1;
 static SceUID g_lock = -1;       /* session and call state */
 static SceUID g_txLock = -1;     /* one message at a time on the link */
@@ -80,8 +82,12 @@ int agent_send(u8 type, u32 seq, const void *p1, u32 l1, const void *p2, u32 l2)
 #define send_msg agent_send
 
 int agent_send(u8 type, u32 seq, const void *p1, u32 l1, const void *p2, u32 l2) {
-	if (PNOU_HDR_SIZE + l1 + l2 > TX_BUF) return -1;
+	if (PNOU_HDR_SIZE + l1 + l2 > TX_BUF || g_paused) return -1;
 	lock(g_txLock);
+	if (g_paused) {
+		unlock(g_txLock);
+		return -1;
+	}
 	pnou_hdr h;
 	h.magic = PNOU_MAGIC;
 	h.version = PNOU_VERSION;
@@ -252,7 +258,7 @@ static void on_message(const pnou_hdr *h, const u8 *payload) {
 		unlock(g_lock);
 		return;
 	}
-	if (((type >= PNOU_MOD_LDSTART && type <= PNOU_A_RESET) || type == PNOU_A_UPDATE) && g_sessionUp) {
+	if (((type >= PNOU_MOD_LDSTART && type <= PNOU_A_RESET) || type == PNOU_A_UPDATE || type == PNOU_A_NATIVE) && g_sessionUp) {
 		agent_cmd_post(h, payload);
 	}
 }
@@ -278,8 +284,31 @@ static void split_messages(void) {
 	}
 }
 
+/* AGT-60: close the USB link for a NATIVE run, and open it again after. */
+int agent_link_release(void) {
+	g_paused = 1;
+	for (int i = 0; i < 50 && !g_rxPausedAck; i++) sceKernelDelayThread(20000);
+	lock(g_txLock);  /* no send runs now */
+	g_be->close();
+	unlock(g_txLock);
+	return 0;
+}
+
+int agent_link_resume(void) {
+	const int r = g_be->open();
+	g_rxLen = 0;
+	g_paused = 0;
+	return r;
+}
+
 static int rx_thread(SceSize args, void *argp) {
 	while (g_running) {
+		if (g_paused) {
+			g_rxPausedAck = 1;
+			sceKernelDelayThread(100000);
+			continue;
+		}
+		g_rxPausedAck = 0;
 		const int n = g_be->read(g_rx + g_rxLen, RX_BUF - g_rxLen, 100000);
 		if (n < 0) {
 			if (g_sessionUp) agent_session_down();  /* detach */
@@ -305,6 +334,10 @@ static int game_mode(void) {
 
 static int alive_thread(SceSize args, void *argp) {
 	while (g_running) {
+		if (g_paused) {
+			sceKernelDelayThread(100000);
+			continue;
+		}
 		if (!g_sessionUp) {
 			pnou_agent_hello hello;
 			memset(&hello, 0, sizeof(hello));
